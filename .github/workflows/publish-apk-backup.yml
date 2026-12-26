@@ -1,0 +1,37 @@
+name: Publish APK backup
+on:
+  push:
+    branches:
+      - backup-app-release-20261226
+    paths:
+      - .github/workflows/publish-apk-backup.yml
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download original APK and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=EGE100-quizzes-2026-10-27.apk
+          curl --fail --location --retry 3 --connect-timeout 30 --max-time 600 --output "$file" 'https://drive.usercontent.google.com/download?id=1k4trjizGABtsPfASfraoWvIpAtJR6Mkx&export=download&confirm=t'
+          test "$(stat -c %s "$file")" = 195546746
+          echo "5c6cde184605c56da4ffd09dc5d6fada35c4107e5d8039a5f897a6653c8ae1bf  $file" | sha256sum --check
+      - name: Publish backup release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create app-backup EGE100-quizzes-2026-10-27.apk \
+            --repo RamLeak/ege-app \
+            --target 0e8baadf52f8401e0b26118ea84084e359a88036 \
+            --title "App backup" \
+            --notes "Original APK backup dated 2026-10-27; SHA-256 verified against Google Drive. The tag is anchored to the main commit at backup time, not a claim that the APK was built from that commit." \
+            --latest=false
+          gh release view app-backup --repo RamLeak/ege-app --json tagName,assets,url
