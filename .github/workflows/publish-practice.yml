@@ -1,0 +1,26 @@
+name: Publish EGE100 0.2.0
+on:
+  push:
+    branches: [publish-practice-0.2.0]
+    paths: [.github/workflows/publish-practice.yml]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify the signed package
+        run: |
+          python3 parser/restore_assets.py
+          python3 publish-apk.py EGE100-Russian-0.2.0.apk fef214c404bf7f4e678d31e76ee06f5ca63c3d8ec78d79acc0a4e41667163b17
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.2.0-practice EGE100-Russian-0.2.0.apk \
+            --repo RamLeak/ege-app --target b2fea8d25a16abae175edbcfcdb3899694f1335c \
+            --title 'ЕГЭ · Русский 0.2.0' --notes-file release-notes.md --latest
