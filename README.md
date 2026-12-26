@@ -16,6 +16,12 @@ bash gradlew testDebugUnitTest assembleDebug
 
 В PowerShell из каталога `android` выполните `.\gradlew.bat testDebugUnitTest assembleDebug`. Если Python отсутствует в PATH, укажите путь к интерпретатору в переменной окружения `PYTHON`. APK появится в `android/app/build/outputs/apk/debug/app-debug.apk`.
 
+## Обновление «ЕГЭ · Русский»
+
+Для сборки пакета `com.daniel.ege100.practice` из каталога `android` выполните `bash gradlew -Ppractice=true testDebugUnitTest assembleDebug`. Для публикации используйте тот же ключ подписи, что у предыдущего APK. Сверьте сертификаты командой `apksigner verify --print-certs` для обоих APK и увеличьте `versionCode` перед выпуском. Файл ключа хранится вне репозитория.
+
+Для переноса прогресса из исходного EGE100 экспортируйте JSON в настройках старого приложения и импортируйте его в «ЕГЭ · Русский». Импорт объединяет историю заданий, ошибки и карточки. Обновления пакета `com.daniel.ege100.practice` устанавливаются поверх предыдущей версии.
+
 ## Восстановление данных
 
 Чтобы отдельно распаковать и проверить данные, из корня проекта выполните

@@ -241,8 +241,13 @@ fun EgeApp() {
                     onFipiVariants = { navController.navigate(FipiVariantsRoute) },
                     onSrsReview = { navController.navigate(SrsReviewRoute) },
                     onQuiz = { navController.navigate(RussianQuizRoute(it)) },
+                    onResume = { p -> navController.navigate(ProblemDetailRoute(p.id, p.typeId, p.subtypeId)) },
+                    onRules = { navController.navigate(RussianRulesRoute) },
                     onRussian = { navController.navigate(TypesRoute(it)) },
                 )
+            }
+            composable<RussianRulesRoute> {
+                com.daniel.ege100.ui.catalog.RussianRulesScreen(padding) { navController.popBackStack() }
             }
             composable<RussianQuizRoute> { entry ->
                 com.daniel.ege100.ui.quiz.QuizScreen(

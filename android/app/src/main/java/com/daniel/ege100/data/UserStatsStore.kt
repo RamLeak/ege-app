@@ -4,11 +4,13 @@ import android.content.Context
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 
 /**
  * Phase 3 Stage B part Г — счётчики попыток и правильных по типам и подвидам.
@@ -53,7 +55,12 @@ data class UserStatsSnapshot(
      */
     val trainersCompleted: Set<String> = emptySet(),
     val quizWords: Set<String> = emptySet(),
+    val quizLists: Map<String, Set<String>> = emptyMap(),
+    val lastRussianProblem: LastRussianProblem? = null,
 )
+
+@Serializable
+data class LastRussianProblem(val id: Long, val typeId: Long, val subtypeId: Long?)
 
 private val Context.userStatsStore by preferencesDataStore("user_stats")
 
@@ -76,6 +83,37 @@ object UserStatsStore {
     private val TRAINER_WORDS_LEARNED = intPreferencesKey("trainer_words_learned")
 
     // Phase 4 Stage P4-D (Convention #76).
+    private val quizJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    private val QUIZ_LISTS = stringPreferencesKey("quiz_lists")
+    private val LAST_RUSSIAN_PROBLEM = stringPreferencesKey("last_russian_problem")
+
+    private fun quizLists(raw: String?): Map<String, Set<String>> = raw?.let {
+        runCatching { quizJson.decodeFromString<Map<String, Set<String>>>(it) }.getOrNull()
+    }.orEmpty()
+
+    private fun lastRussianProblem(raw: String?): LastRussianProblem? = raw?.let {
+        runCatching { quizJson.decodeFromString(LastRussianProblem.serializer(), it) }.getOrNull()
+    }
+
+    suspend fun rememberRussianProblem(context: Context, problem: LastRussianProblem) {
+        context.userStatsStore.edit {
+            it[LAST_RUSSIAN_PROBLEM] = quizJson.encodeToString(LastRussianProblem.serializer(), problem)
+        }
+    }
+
+    fun lastRussianProblemFlow(context: Context): Flow<LastRussianProblem?> =
+        context.userStatsStore.data.map { lastRussianProblem(it[LAST_RUSSIAN_PROBLEM]) }
+
+    suspend fun savedQuizzes(context: Context): Map<String, Set<String>> =
+        quizLists(context.userStatsStore.data.first()[QUIZ_LISTS])
+
+    suspend fun saveQuizList(context: Context, name: String, words: Set<String>) {
+        context.userStatsStore.edit { prefs ->
+            val lists = quizLists(prefs[QUIZ_LISTS]) + (name to words)
+            prefs[QUIZ_LISTS] = quizJson.encodeToString(lists)
+        }
+    }
+
     private val QUIZ_WORDS = stringSetPreferencesKey("quiz_words")
 
     suspend fun quizWords(context: Context): Set<String> =
@@ -284,6 +322,8 @@ object UserStatsStore {
             trainerWordsLearned = trainerWords,
             trainersCompleted = completed,
             quizWords = prefs[QUIZ_WORDS].orEmpty(),
+            quizLists = quizLists(prefs[QUIZ_LISTS]),
+            lastRussianProblem = lastRussianProblem(prefs[LAST_RUSSIAN_PROBLEM]),
         )
     }
 
@@ -307,6 +347,10 @@ object UserStatsStore {
             // Phase 4 Stage P4-D (Convention #76).
             prefs[TRAINERS_COMPLETED] = snapshot.trainersCompleted
             prefs[QUIZ_WORDS] = snapshot.quizWords
+            prefs[QUIZ_LISTS] = quizJson.encodeToString(snapshot.quizLists)
+            snapshot.lastRussianProblem?.let {
+                prefs[LAST_RUSSIAN_PROBLEM] = quizJson.encodeToString(LastRussianProblem.serializer(), it)
+            }
         }
     }
 

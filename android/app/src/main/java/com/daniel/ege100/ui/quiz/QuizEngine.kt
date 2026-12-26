@@ -38,11 +38,18 @@ internal data class QuizWord(
     val prompt: String,
     val correct: String,
     val options: List<String>,
+    val answerVariants: Set<String> = setOf(correct),
 ) {
-    val type get() = if (category == "t9") 9 else 4
+    val type get() = when (category) {
+        "paronym" -> 5
+        "pleonasm" -> 6
+        "grammar_form" -> 7
+        else -> category.removePrefix("t").toIntOrNull() ?: 4
+    }
     val key get() = "rus_quiz:$type:$word"
-    val solution get() = if (type == 4) correct else word
-    fun display(choice: String) = if (type == 4) choice else prompt.replace("..", choice)
+    val isGap get() = type in 9..12
+    val solution get() = if (isGap) word else correct
+    fun display(choice: String) = if (isGap) prompt.replace("..", choice) else choice
 }
 
 internal fun stressOptions(word: String): List<String> =
@@ -52,11 +59,16 @@ internal fun stressOptions(word: String): List<String> =
 
 internal const val DAILY_GOAL = 10
 
-internal data class DailyPlan(val done: Int = 0, val stressTarget: Int = 6) {
-    val remaining get() = (DAILY_GOAL - done).coerceAtLeast(0)
+internal val quizTitles = linkedMapOf(
+    4 to "Ударения", 5 to "Паронимы", 6 to "Лексические ошибки", 7 to "Формы слов",
+    9 to "Корни", 10 to "Приставки", 11 to "Суффиксы", 12 to "Глаголы и причастия",
+)
+
+internal data class DailyPlan(val done: Int = 0, val stressTarget: Int = 6, val goal: Int = DAILY_GOAL, val extraType: Int? = null) {
+    val remaining get() = (goal - done).coerceAtLeast(0)
 }
 
-internal fun plan(history: List<QuizHistory>, midnight: Long): DailyPlan {
+internal fun plan(history: List<QuizHistory>, midnight: Long, goal: Int = DAILY_GOAL, extraTypes: Boolean = false): DailyPlan {
     // Fix today's proportions using previous days only. Two virtual attempts smooth small samples.
     fun errorRate(type: Int): Double {
         val past = history.filter { it.type == type && it.time < midnight }
@@ -68,26 +80,37 @@ internal fun plan(history: List<QuizHistory>, midnight: Long): DailyPlan {
         delta < -0.1 -> 3
         else -> 6
     }
-    return DailyPlan(history.count { it.time >= midnight }, stress)
+    val extra = if (extraTypes) history.asSequence().filter {
+        it.time < midnight && it.type !in setOf(4, 9) && it.type in quizTitles
+    }.groupBy { it.type }.keys.maxByOrNull { errorRate(it) } else null
+    val extraType = extra?.takeIf { errorRate(it) >= 0.60 }
+    val selected = if (extraType == null) setOf(4, 9) else setOf(4, 9, extraType)
+    return DailyPlan(history.count { it.time >= midnight && it.type in selected },
+        (stress * goal / DAILY_GOAL).coerceIn(1, goal - 1), goal, extraType)
 }
 
 internal fun dailyWords(
     bank: List<QuizWord>, history: List<QuizHistory>, midnight: Long,
     mistakes: Set<String>, random: Random = Random.Default,
+    goal: Int = DAILY_GOAL, extraTypes: Boolean = false,
 ): List<QuizWord> {
-    val target = plan(history, midnight)
+    val target = plan(history, midnight, goal, extraTypes)
     val today = history.filter { it.time >= midnight }
     val latest = history.groupBy { it.source }.mapValues { (_, attempts) -> attempts.maxBy { it.time } }
-    val pool = bank.filter { (latest[it.key]?.time ?: Long.MIN_VALUE) < midnight }
+    val selected = setOf(4, 9, target.extraType)
+    val pool = bank.filter { it.type in selected && (latest[it.key]?.time ?: Long.MIN_VALUE) < midnight }
     fun priority(q: QuizWord): Int = when (latest[q.key]?.correct) {
         false -> 0
         null -> if (q.key in mistakes) 0 else 1
         true -> 2
     }
     val ranked = pool.shuffled(random).sortedBy(::priority)
-    val n = (target.stressTarget - today.count { it.type == 4 }).coerceIn(0, target.remaining)
-    val chosen = ranked.filter { it.type == 4 }.take(n) +
-        ranked.filter { it.type == 9 }.take(target.remaining - n)
+    val extra = if (target.extraType != null)
+        (goal / 5 - today.count { it.type == target.extraType }).coerceIn(0, target.remaining) else 0
+    val n = (target.stressTarget - today.count { it.type == 4 }).coerceIn(0, target.remaining - extra)
+    val chosen = ranked.filter { it.type == target.extraType }.take(extra) +
+        ranked.filter { it.type == 4 }.take(n) +
+        ranked.filter { it.type == 9 }.take(target.remaining - n - extra)
     return (chosen + ranked).distinctBy { it.key }.take(target.remaining).shuffled(random).sortedBy(::priority)
 }
 

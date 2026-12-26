@@ -183,32 +183,27 @@ object SrsRepository {
         }
     }
 
-    /**
-     * Phase 5 Stage E5 — восстанавливает карточки из бэкапа. Полная замена:
-     * сначала deleteAll, потом INSERT IGNORE каждой записи (с новым id —
-     * autoGenerate). Если в JSON две записи с одинаковым (word, kind, subtype)
-     * — UNIQUE INDEX оставит первую.
-     */
-    suspend fun restore(context: Context, records: List<SrsCardRecord>) {
+    internal suspend fun mergeBackup(context: Context, records: List<SrsCardRecord>) {
         val dao = UserDataDatabase.get(context).srsCardDao()
-        dao.deleteAll()
-        records.forEach { r ->
-            dao.insertIgnore(
-                SrsCardEntity(
-                    id = 0,
-                    word = r.word,
-                    kind = r.kind,
-                    subtype = r.subtype,
-                    easeFactor = r.easeFactor,
-                    intervalDays = r.intervalDays,
-                    repetitions = r.repetitions,
-                    createdAt = r.createdAt,
-                    lastReviewAt = r.lastReviewAt,
-                    nextReviewAt = r.nextReviewAt,
-                    totalReviews = r.totalReviews,
-                    totalLapses = r.totalLapses,
-                ),
+        for (r in records) {
+            val current = dao.findByKey(r.word, r.kind, r.subtype)
+            val newer = (r.lastReviewAt ?: r.createdAt) > (current?.lastReviewAt ?: current?.createdAt ?: 0)
+            val entity = SrsCardEntity(
+                id = current?.id ?: 0,
+                word = r.word,
+                kind = r.kind,
+                subtype = r.subtype,
+                easeFactor = r.easeFactor,
+                intervalDays = r.intervalDays,
+                repetitions = r.repetitions,
+                createdAt = r.createdAt,
+                lastReviewAt = r.lastReviewAt,
+                nextReviewAt = r.nextReviewAt,
+                totalReviews = r.totalReviews,
+                totalLapses = r.totalLapses,
             )
+            if (current == null) dao.insertIgnore(entity)
+            else if (newer) dao.update(entity)
         }
     }
 }

@@ -6,6 +6,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -15,6 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -26,19 +30,28 @@ import com.daniel.ege100.ui.theme.*
 @Composable
 internal fun RussianDashboard(
     onQuiz: (Int) -> Unit, onReview: () -> Unit, onTasks: () -> Unit,
+    onResume: (com.daniel.ege100.data.LastRussianProblem) -> Unit,
+    onRules: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lastProblem by remember(context) { com.daniel.ege100.data.UserStatsStore.lastRussianProblemFlow(context) }
+        .collectAsState(initial = null)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var today by remember { mutableStateOf<DailyPlan?>(null) }
+    val settings by remember(context) { com.daniel.ege100.data.AppSettingsStore.settingsFlow(context) }
+        .collectAsState(initial = com.daniel.ege100.data.AppSettings())
+    val scope = rememberCoroutineScope()
+    var menu by remember { mutableStateOf(false) }
+    val goal = settings.practiceGoal
     var due by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(lifecycle) {
+    LaunchedEffect(lifecycle, goal) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val (history, midnight) = practiceWindow(context)
-            today = plan(history, midnight)
+            today = plan(history, midnight, goal, extraTypes = true)
             due = SrsRepository.countDueToday(context)
         }
     }
-    val done = today?.done?.coerceAtMost(DAILY_GOAL) ?: 0
+    val done = today?.done?.coerceAtMost(goal) ?: 0
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(
             Modifier.fillMaxWidth().background(
@@ -49,29 +62,42 @@ internal fun RussianDashboard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("РУССКИЙ  /  СЕГОДНЯ", Modifier.weight(1f), color = Color(0xFFCCDAFF),
                     fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 1.sp)
-                Text("$done / $DAILY_GOAL", color = Color.White, fontWeight = FontWeight.Bold)
+                Box {
+                    TextButton(onClick = { menu = true }) {
+                        Text("$done / $goal ▾", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        listOf(5, 10, 20, 30, 50).forEach { size ->
+                            DropdownMenuItem(text = { Text("$size ответов в день") }, onClick = {
+                                menu = false
+                                scope.launch { com.daniel.ege100.data.AppSettingsStore.setPracticeGoal(context, size) }
+                            })
+                        }
+                    }
+                }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                repeat(DAILY_GOAL) { i ->
+                repeat(10) { i ->
                     Spacer(Modifier.weight(1f).height(6.dp).background(
-                        if (i < done) Color(0xFF80F5CB) else Color.White.copy(alpha = .24f),
+                        if (i < (done * 10 / goal)) Color(0xFF80F5CB) else Color.White.copy(alpha = .24f),
                         RoundedCornerShape(4.dp)))
                 }
             }
             Text(when {
-                done == DAILY_GOAL -> "План выполнен"
-                today?.stressTarget == 3 -> "Акцент на корни"
-                today?.stressTarget == 7 -> "Акцент на ударения"
+                done == goal -> "План выполнен"
+                today?.extraType != null -> "Повтори №${today?.extraType}"
+                today != null && (today?.stressTarget ?: 0) * 2 < goal -> "Акцент на корни"
                 else -> "Ударения и корни"
             }, fontSize = 25.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Text(when {
-                done == DAILY_GOAL -> "Можно закончить на сегодня или собрать ещё один квиз."
-                done > 0 -> "№4 и №9 · Осталось ответить на ${DAILY_GOAL - done} из $DAILY_GOAL"
+                done == goal -> "Можно закончить на сегодня или собрать ещё один квиз."
+                done > 0 -> "Осталось ответить на ${goal - done} из $goal"
                 today == null -> "Подбираем слова…"
-                else -> "№4 · ${today?.stressTarget}   /   №9 · ${DAILY_GOAL - (today?.stressTarget ?: 6)}  ·  Сначала ошибки"
+                today?.extraType != null -> "Ударения, корни и слабая тема · Сначала ошибки"
+                else -> "Ударения и корни · Сначала ошибки"
             }, color = Color(0xFFE2E6FF), fontSize = 15.sp)
             Button(
-                onClick = { onQuiz(if (done == DAILY_GOAL) 4 else 0) },
+                onClick = { onQuiz(if (done == goal) 4 else 0) },
                 enabled = today != null,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                 shape = RoundedCornerShape(16.dp),
@@ -79,7 +105,7 @@ internal fun RussianDashboard(
             ) {
                 Text(when (done) {
                     0 -> "Начать тренировку"
-                    DAILY_GOAL -> "Собрать новый квиз"
+                    goal -> "Собрать новый квиз"
                     else -> "Продолжить"
                 }, fontWeight = FontWeight.Bold, fontSize = 17.sp)
             }
@@ -89,8 +115,15 @@ internal fun RussianDashboard(
             Shortcut("Повторить", due?.let { "Карточек · $it" } ?: "Мои карточки",
                 Modifier.weight(1f), onReview)
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            lastProblem?.let { problem ->
+                Shortcut("Продолжить", "Последнее задание", Modifier.weight(1f)) { onResume(problem) }
+            }
+            Shortcut("Правила", "Справочник по русскому", Modifier.weight(1f), onRules)
+        }
         Text("Собрать квиз", color = Label, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         TopicRow("04", "Ударения", "По частям речи", SystemBlueTint, SystemBlue) { onQuiz(4) }
+        TopicRow("05", "Паронимы", "Задание №5", SystemBlueTint, SystemBlue) { onQuiz(5) }
         TopicRow("09", "Корни и словарные слова", "Выбрать группы корней", SystemGreenTint, Label) { onQuiz(9) }
     }
 }

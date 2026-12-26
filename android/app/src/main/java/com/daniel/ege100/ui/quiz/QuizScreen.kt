@@ -87,13 +87,13 @@ private fun Builder(vm: QuizViewModel, initialType: Int) {
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Heading("Сколько слов?")
             FlowRow(horizontalArrangement = gap, verticalArrangement = gap) {
-                listOf(5, 10, 15, 20).forEach { n -> Option(n.toString(), count == n) { count = n } }
+                listOf(5, 10, 15, 20, 30, 50).forEach { n -> Option(n.toString(), count == n) { count = n } }
             }
-            listOf(4, 9).sortedByDescending { it == initialType }.forEach { type ->
+            quizTitles.keys.sortedByDescending { it == initialType }.forEach { type ->
                 val group = topics.filterValues { it.first().type == type }.keys
                 val all = selected.containsAll(group)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { Heading(if (type == 4) "№4 · Ударения" else "№9 · Корни") }
+                    Box(Modifier.weight(1f)) { Heading("№$type · ${quizTitles[type]}") }
                     TextButton(onClick = { selected = ArrayList(selected - group) },
                         enabled = group.any { it in selected }) { Text("Снять все") }
                 }
@@ -142,11 +142,18 @@ private fun Question(vm: QuizViewModel, q: QuizWord) {
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             AppleCard(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(if (q.type == 4) "Где ударение?" else "Какую букву вставить?",
+                    Text(when (q.type) {
+                        4 -> "Где ударение?"
+                        5 -> "Выбери подходящий пароним"
+                        6 -> "Найди лишнее слово"
+                        7 -> "Исправь форму выделенного слова"
+                        else -> "Какую букву вставить?"
+                    },
                         color = LabelSecondary, fontSize = 16.sp)
                     Spacer(Modifier.height(10.dp))
                     Text(if (verdict != null) q.solution else q.prompt.replace("..", "＿"),
-                        fontSize = 29.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold,
+                        fontSize = if (q.type in 5..7) 20.sp else 29.sp,
+                        lineHeight = if (q.type in 5..7) 28.sp else 36.sp, fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center, color = Label)
                 }
             }
@@ -157,6 +164,10 @@ private fun Question(vm: QuizViewModel, q: QuizWord) {
                         if (verdict.right) SystemGreenTint else SystemRedTint, RoundedCornerShape(14.dp)
                     ).padding(16.dp))
                 q.reminder?.let { Text(it, color = Label, fontSize = 16.sp) }
+            }
+            if (q.options.isEmpty() && !vm.checked) {
+                OutlinedTextField(choice.orEmpty(), { choice = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), label = { Text("Правильная форма слова") })
             }
             q.options.forEach { answer ->
                 val active = current == answer
@@ -190,7 +201,7 @@ private fun Question(vm: QuizViewModel, q: QuizWord) {
                 !vm.checked && !vm.exam -> "Проверить"
                 last -> "Посмотреть итог"
                 else -> "Дальше"
-            }, current != null && !vm.saving) {
+            }, !current.isNullOrBlank() && !vm.saving) {
                 if (verdict != null) vm.next() else choice?.let { vm.submit(q, it) }
             }
         }
@@ -275,13 +286,45 @@ internal fun QuizScreen(type: Int, padding: PaddingValues, exit: () -> Unit, vm:
 private fun WordPicker(vm: QuizViewModel, modifier: Modifier) {
     var search by rememberSaveable { mutableStateOf("") }
     var selectedOnly by rememberSaveable { mutableStateOf(false) }
+    var listName by rememberSaveable { mutableStateOf("") }
+    var nameDialog by rememberSaveable { mutableStateOf(false) }
+    var listsMenu by remember { mutableStateOf(false) }
+    if (nameDialog) AlertDialog(
+        onDismissRequest = { nameDialog = false },
+        title = { Text("Сохранить список") },
+        text = { OutlinedTextField(listName, { listName = it.take(40) }, singleLine = true,
+            label = { Text("Название") }) },
+        confirmButton = {
+            TextButton(onClick = { vm.saveList(listName); nameDialog = false },
+                enabled = listName.isNotBlank() && listName.trim() !in vm.lists) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = { nameDialog = false }) { Text("Отмена") } },
+    )
     Column(modifier) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box {
+                TextButton(onClick = { listsMenu = true }, enabled = vm.lists.isNotEmpty()) { Text("Списки") }
+                DropdownMenu(expanded = listsMenu, onDismissRequest = { listsMenu = false }) {
+                    vm.lists.keys.sorted().forEach { name ->
+                        DropdownMenuItem(text = { Text(name) }, onClick = {
+                            vm.openList(name)
+                            listsMenu = false
+                            search = ""
+                            selectedOnly = true
+                        })
+                    }
+                }
+            }
+            TextButton(onClick = { listName = ""; nameDialog = true }, enabled = vm.picked.isNotEmpty()) {
+                Text("Сохранить список")
+            }
+        }
         OutlinedTextField(search, { search = it }, singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             placeholder = { Text("Найти слово или тему") })
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { selectedOnly = !selectedOnly }) {
-                Text(if (selectedOnly) "Все слова" else "Выбрано · ${vm.picked.size} / 20", color = SystemBlue)
+                Text(if (selectedOnly) "Все слова" else "Выбрано · ${vm.picked.size} / 50", color = SystemBlue)
             }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { vm.pick(emptySet()); selectedOnly = false }) {
@@ -299,7 +342,7 @@ private fun WordPicker(vm: QuizViewModel, modifier: Modifier) {
             if (words.isEmpty()) item { Text("Нет подходящих слов", color = LabelSecondary) }
             items(words, key = { it.key }) { q ->
                 val selected = q.key in vm.picked
-                val enabled = selected || vm.picked.size < 20
+                val enabled = selected || vm.picked.size < 50
                 Row(Modifier.fillMaxWidth().selectable(selected, enabled = enabled, role = Role.Checkbox) {
                     vm.pick(if (selected) vm.picked - q.key else vm.picked + q.key)
                 }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {

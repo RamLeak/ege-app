@@ -8,6 +8,9 @@ data class ProblemStatement(val id: Long, val html: String)
 @Dao
 interface CatalogDao {
 
+    @Query("SELECT id, statement_html AS html FROM problems WHERE id IN (:ids) ORDER BY id")
+    suspend fun getStatements(ids: List<Long>): List<ProblemStatement>
+
     @Query("SELECT id FROM subjects WHERE slug = :slug LIMIT 1")
     suspend fun subjectId(slug: String): Long?
 

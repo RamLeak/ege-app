@@ -33,7 +33,7 @@ object AnswerChecker {
      * @param answerFormat `problems.answer_format` — number / string /
      *                    alternatives / multipart / null.
      */
-    fun isCorrect(userAnswer: String, correctAnswer: String?, answerFormat: String?): Boolean {
+    fun isCorrect(userAnswer: String, correctAnswer: String?, answerFormat: String?, orderedDigits: Boolean = false): Boolean {
         // Phase 4 Stage P4-C2 part Г (Convention #55) — defensive guards.
         // Сигнатура расширена до `String?` — некоторые вызывающие места
         // могут когда-нибудь передать null (Kotlin не помешает если
@@ -44,7 +44,7 @@ object AnswerChecker {
         if (correctAnswer.isNullOrBlank()) return false
         if (userAnswer.isBlank()) return false
         return try {
-            checkImpl(userAnswer, correctAnswer, answerFormat)
+            checkImpl(userAnswer, correctAnswer, answerFormat, orderedDigits)
         } catch (e: Throwable) {
             android.util.Log.e(
                 "AnswerChecker",
@@ -55,7 +55,7 @@ object AnswerChecker {
         }
     }
 
-    private fun checkImpl(userAnswer: String, correctAnswer: String, answerFormat: String?): Boolean {
+    private fun checkImpl(userAnswer: String, correctAnswer: String, answerFormat: String?, orderedDigits: Boolean): Boolean {
         val nt = normalize(userAnswer)
         if (nt.isEmpty()) return false
         val variants = splitVariants(correctAnswer).map { normalize(it) }.filter { it.isNotEmpty() }
@@ -63,6 +63,8 @@ object AnswerChecker {
 
         // Прямое совпадение с любым вариантом — самый частый кейс.
         if (variants.any { it == nt }) return true
+
+        if (orderedDigits) return false
 
         // multipart: «12345678.» / «16 27» — токены без учёта порядка.
         if (answerFormat == "multipart") {

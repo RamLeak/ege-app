@@ -1,6 +1,11 @@
 package com.daniel.ege100.data
 
 import android.content.Context
+import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -73,13 +78,14 @@ sealed class ImportResult {
 }
 
 object BackupRepository {
+    private val importLock = Mutex()
     private val json = Json {
         ignoreUnknownKeys = true
         prettyPrint = true
         encodeDefaults = true
     }
 
-    suspend fun exportBackup(context: Context, appVersion: String = "0.1.0"): String =
+    suspend fun exportBackup(context: Context): String =
         withContext(Dispatchers.IO) {
             val userDb = UserDataDatabase.get(context)
             val errorLog = userDb.errorLogDao().getAllForExport().map(ErrorLogRecord::fromEntity)
@@ -94,7 +100,7 @@ object BackupRepository {
             val snapshot = BackupSnapshot(
                 version = BackupSnapshot.CURRENT_VERSION,
                 exportedAt = Instant.now().toString(),
-                appVersion = appVersion,
+                appVersion = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(),
                 profile = UserProfileStore.snapshot(context),
                 settings = AppSettingsStore.snapshot(context),
                 trainerProgress = TrainerProgressStore.getAllProgress(context),
@@ -130,54 +136,85 @@ object BackupRepository {
         }
     }
 
-    /**
-     * Применяет ранее распарсенный snapshot к Store'ам. Текущие данные
-     * полностью заменяются.
-     */
     suspend fun applyBackup(context: Context, snapshot: BackupSnapshot): ImportResult =
         withContext(Dispatchers.IO) {
-            try {
-                UserProfileStore.restore(context, snapshot.profile)
-                AppSettingsStore.restore(context, snapshot.settings)
-                TrainerProgressStore.restoreAll(context, snapshot.trainerProgress)
-                FavoritesStore.restore(context, snapshot.favorites.toSet())
-                AccentErrorsStore.restore(context, snapshot.accentErrors.toSet())
-                WordBlankErrorsStore.restore(
-                    context,
-                    snapshot.wordBlankErrors.mapValues { it.value.toSet() },
-                )
-                UserStatsStore.restore(context, snapshot.userStats)
-                StreakStore.restore(context, snapshot.streak)
-                // Phase 3 Stage C: восстановление error_log и attempt_log.
-                // deleteAll сначала — чтобы не дублировать (autoGenerate id).
-                val userDb = UserDataDatabase.get(context)
-                val errorDao = userDb.errorLogDao()
-                val attemptDao = userDb.attemptLogDao()
-                val mockDao = userDb.mockExamResultDao()
-                errorDao.deleteAll()
-                attemptDao.deleteAll()
-                mockDao.deleteAll()
-                snapshot.errorLog.forEach { errorDao.insert(it.toEntity()) }
-                snapshot.attemptLog.forEach { attemptDao.insert(it.toEntity()) }
-                // Phase 4 B3: пропускаем записи с total=0 (старые v1.3 после миграции).
-                snapshot.mockExamResults
-                    .filter { it.total > 0 && it.scheduledDate.isNotBlank() }
-                    .forEach { mockDao.insert(it.toEntity()) }
-                // Phase 3 Stage FINAL: install_date + guards.
-                snapshot.installDate
-                    ?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
-                    ?.let { MockExamSchedule.restoreInstallDate(context, it) }
-                SafetyGuardsStore.restore(context, snapshot.guardsState)
-                // Phase 4 B3: aiSettings без ключей.
-                AiSettingsStore.restore(context, snapshot.aiSettings)
-                // Phase 5 Stage E5: SRS-карточки + streak.
-                com.daniel.ege100.srs.SrsStreakStore.restore(context, snapshot.srsStreak)
-                com.daniel.ege100.srs.SrsRepository.restore(context, snapshot.srsCards)
-                ImportResult.Success(snapshot.exportedAt)
-            } catch (e: Throwable) {
-                ImportResult.Error(e.message ?: "Неизвестная ошибка")
+            importLock.withLock {
+                try {
+                    val mergedAttempts = mergeDatabaseProgress(context, snapshot)
+                    if (UserProfileStore.snapshot(context) == UserProfile()) {
+                        UserProfileStore.restore(context, snapshot.profile)
+                    }
+                    if (AppSettingsStore.snapshot(context) == AppSettings()) {
+                        AppSettingsStore.restore(context, snapshot.settings)
+                    }
+                    TrainerProgressStore.restoreAll(context,
+                        snapshot.trainerProgress + TrainerProgressStore.getAllProgress(context))
+                    FavoritesStore.restore(context, FavoritesStore.snapshot(context) + snapshot.favorites)
+                    AccentErrorsStore.restore(context, AccentErrorsStore.snapshot(context) + snapshot.accentErrors)
+                    val errors = WordBlankErrorsStore.getAll(context)
+                    WordBlankErrorsStore.restore(context, (errors.keys + snapshot.wordBlankErrors.keys)
+                        .associateWith { errors[it].orEmpty() + snapshot.wordBlankErrors[it].orEmpty() })
+                    UserStatsStore.restore(context, mergeStats(
+                        UserStatsStore.snapshot(context), snapshot.userStats, mergedAttempts,
+                    ))
+                    val streak = StreakStore.snapshot(context)
+                    val recent = if (snapshot.streak.lastActiveDate.orEmpty() > streak.lastActiveDate.orEmpty())
+                        snapshot.streak else streak
+                    StreakStore.restore(context, recent.copy(
+                        maxStreak = maxOf(streak.maxStreak, snapshot.streak.maxStreak),
+                        todaySolvedCount = if (recent.lastActiveDate == LocalDate.now().toString())
+                            maxOf(streak.todaySolvedCount, snapshot.streak.todaySolvedCount) else 0,
+                    ))
+                    val srsStreak = com.daniel.ege100.srs.SrsStreakStore.snapshot(context)
+                    val recentSrs = if (snapshot.srsStreak.lastReviewDate.orEmpty() > srsStreak.lastReviewDate.orEmpty())
+                        snapshot.srsStreak else srsStreak
+                    com.daniel.ege100.srs.SrsStreakStore.restore(context, recentSrs.copy(
+                        maxStreak = maxOf(srsStreak.maxStreak, snapshot.srsStreak.maxStreak),
+                    ))
+                    if (MockExamSchedule.peekInstallDate(context) == null) {
+                        snapshot.installDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                            ?.let { MockExamSchedule.restoreInstallDate(context, it) }
+                    }
+                    ImportResult.Success(snapshot.exportedAt)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ImportResult.Error(e.message ?: "Не удалось импортировать весь прогресс")
+                }
             }
         }
+
+    private suspend fun mergeDatabaseProgress(context: Context, snapshot: BackupSnapshot): Set<AttemptLogRecord> {
+        val db = UserDataDatabase.get(context)
+        return db.withTransaction {
+            val attempts = db.attemptLogDao()
+            val existing = attempts.getAllForExport().mapTo(hashSetOf(), AttemptLogRecord::fromEntity)
+            val added = snapshot.attemptLog.distinct().filter { it !in existing }
+            attempts.insertAll(added.map { it.toEntity() })
+
+            val errors = db.errorLogDao()
+            val knownErrors = errors.getAllForExport().mapTo(hashSetOf()) {
+                ErrorLogRecord.fromEntity(it).copy(isResolved = false)
+            }
+            val combined = existing + added
+            val lastSolved = combined.filter { it.isCorrect && it.problemId != null }
+                .groupBy { it.problemId }.mapValues { (_, rows) -> rows.maxOf { it.timestamp } }
+            snapshot.errorLog.forEach { row ->
+                if (knownErrors.add(row.copy(isResolved = false))) {
+                    val solvedLater = (lastSolved[row.problemId] ?: 0L) >= row.timestamp
+                    errors.insert(row.copy(isResolved = row.isResolved || solvedLater).toEntity())
+                }
+            }
+            // Existing and imported errors resolved by a later successful attempt stay resolved.
+            lastSolved.forEach { (id, time) -> if (id != null) errors.markResolvedThrough(id, time) }
+            val exams = db.mockExamResultDao()
+            val knownExams = exams.getAll().mapTo(hashSetOf(), MockExamResultRecord::fromEntity)
+            snapshot.mockExamResults.filter { it.total > 0 && it.scheduledDate.isNotBlank() }
+                .forEach { if (knownExams.add(it)) exams.insert(it.toEntity()) }
+            com.daniel.ege100.srs.SrsRepository.mergeBackup(context, snapshot.srsCards)
+            combined
+        }
+    }
 
     /**
      * Phase 3 Stage A part Д6 + Stage B + Stage C + Stage FINAL — сброс прогресса.
@@ -210,4 +247,38 @@ object BackupRepository {
         userDb.srsCardDao().deleteAll()
         com.daniel.ege100.srs.SrsStreakStore.reset(context)
     }
+}
+
+
+// Older backups may contain cumulative counters without a complete attempt log.
+internal fun mergeStats(
+    current: UserStatsSnapshot,
+    imported: UserStatsSnapshot,
+    attempts: Collection<AttemptLogRecord>,
+): UserStatsSnapshot {
+    fun <K> combine(a: Map<K, String>, b: Map<K, String>, rows: Map<K, List<AttemptLogRecord>>): Map<K, String> =
+        (a.keys + b.keys + rows.keys).associateWith { key ->
+            val total = maxOf(a[key]?.substringBefore(':')?.toIntOrNull() ?: 0,
+                b[key]?.substringBefore(':')?.toIntOrNull() ?: 0, rows[key]?.size ?: 0)
+            val correct = maxOf(a[key]?.substringAfter(':')?.toIntOrNull() ?: 0,
+                b[key]?.substringAfter(':')?.toIntOrNull() ?: 0, rows[key]?.count { it.isCorrect } ?: 0)
+            "$total:${correct.coerceIn(0, total.coerceAtLeast(0))}"
+        }
+    val bySubject = attempts.groupBy { it.subject }
+    val types = (current.typeStats.keys + imported.typeStats.keys + bySubject.keys).associateWith { subject ->
+        combine(current.typeStats[subject].orEmpty(), imported.typeStats[subject].orEmpty(),
+            bySubject[subject].orEmpty().groupBy { it.typeNumber })
+    }
+    return UserStatsSnapshot(
+        typeStats = types,
+        subtypeStats = combine(current.subtypeStats, imported.subtypeStats,
+            attempts.filter { it.subtypeId != null }.groupBy { it.subtypeId!! }),
+        trainerWordsLearned = maxOf(current.trainerWordsLearned, imported.trainerWordsLearned),
+        trainersCompleted = current.trainersCompleted + imported.trainersCompleted,
+        quizWords = (current.quizWords + imported.quizWords).take(50).toSet(),
+        quizLists = (current.quizLists.keys + imported.quizLists.keys).associateWith {
+            (current.quizLists[it].orEmpty() + imported.quizLists[it].orEmpty()).take(50).toSet()
+        },
+        lastRussianProblem = current.lastRussianProblem ?: imported.lastRussianProblem,
+    )
 }

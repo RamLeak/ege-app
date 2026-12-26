@@ -6,6 +6,8 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val practiceBuild = providers.gradleProperty("practice").map { it == "true" }.orElse(false)
+
 android {
     namespace = "com.daniel.ege100"
     compileSdk = 36
@@ -14,8 +16,9 @@ android {
         applicationId = "com.daniel.ege100"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
 
         // Stage 2 debug: включаем экспорт Room-схемы в build/generated/ksp/.../schemas/
         // для сверки с фактической DDL parser/corpus.db.
@@ -34,6 +37,11 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            if (practiceBuild.get()) {
+                applicationIdSuffix = ".practice"
+                versionNameSuffix = "-practice"
+                manifestPlaceholders["appLabel"] = "ЕГЭ · Русский"
+            }
         }
     }
 

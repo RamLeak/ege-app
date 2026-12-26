@@ -18,9 +18,18 @@ data class QuizHistory(val source: String, val type: Int, val correct: Boolean, 
 @Dao
 interface AttemptLogDao {
 
+    @Query("SELECT EXISTS(SELECT 1 FROM attempt_log WHERE problem_id = :id AND is_correct = 1)")
+    suspend fun wasSolved(id: Long): Boolean
+
+    @Query("SELECT DISTINCT problem_id FROM attempt_log WHERE problem_id IS NOT NULL AND is_correct = 1")
+    suspend fun getSolvedIds(): List<Long>
+
+    @Insert
+    suspend fun insertAll(attempts: List<AttemptLogEntity>)
+
     @Query("""
         SELECT source, type_number AS type, is_correct AS correct, timestamp AS time FROM attempt_log
-        WHERE subject = 'rus' AND type_number IN (4, 9) AND timestamp >= :sinceMs
+        WHERE subject = 'rus' AND type_number IN (4, 5, 6, 7, 9, 10, 11, 12) AND timestamp >= :sinceMs
     """)
     suspend fun russianPracticeSince(sinceMs: Long): List<QuizHistory>
 

@@ -516,6 +516,8 @@ private fun BlockIllustration(
     }
 }
 
+private val parsedHtml = android.util.LruCache<String, List<ParsedBlock>>(32)
+
 // ----------------------- Главный публичный API -----------------------
 
 @Composable
@@ -526,15 +528,14 @@ fun HtmlRenderer(
 ) {
     if (html.isBlank()) return
 
-    // Phase 4 Stage P4-D2 part Г (Convention #67) — parse() уже обёрнут
-    // в try/catch внутри. Здесь — defensive remember с fallback на пустой
-    // список, чтобы рекомпозиция не унесла весь screen.
-    val blocks = remember(html) {
-        runCatching { parse(html) }.getOrElse {
-            Log.e(TAG, "HtmlRenderer.remember parse failed", it)
-            emptyList()
+    val blocksState = androidx.compose.runtime.key(html) {
+        androidx.compose.runtime.produceState(parsedHtml.get(html).orEmpty(), html) {
+        value = withContext(Dispatchers.Default) {
+                parsedHtml.get(html) ?: parse(html).also { parsedHtml.put(html, it) }
+            }
         }
     }
+    val blocks = blocksState.value
 
     // Phase 4 Stage P4-C part В (Convention #50) — крупнее формулы.
     // Inline-формулы: scaleFactor 1.4 → 1.6 и минимум 28sp. На base=18sp

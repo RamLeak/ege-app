@@ -684,7 +684,7 @@ fun ResetProgressBottomSheet(
 }
 
 /**
- * Bottom sheet подтверждения импорта — «заменить текущий прогресс».
+ * Bottom sheet подтверждения импорта — «объединить прогресс».
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -707,21 +707,21 @@ fun ImportConfirmBottomSheet(
                 .padding(horizontal = 24.dp, vertical = 24.dp),
         ) {
             Text(
-                text = "Заменить прогресс?",
+                text = "Импортировать прогресс?",
                 fontSize = 22.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Label,
             )
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "Файл от $backupDate. Текущий прогресс будет потерян.",
+                text = "Файл от $backupDate. История заданий, ошибки и карточки будут объединены с текущими.",
                 fontSize = 15.sp,
                 color = LabelSecondary,
                 lineHeight = 22.sp,
             )
             Spacer(Modifier.height(24.dp))
             PrimaryButton(
-                text = "Заменить",
+                text = "Объединить",
                 onClick = onConfirm,
             )
             Spacer(Modifier.height(10.dp))

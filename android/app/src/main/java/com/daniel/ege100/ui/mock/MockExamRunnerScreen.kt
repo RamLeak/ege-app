@@ -1,5 +1,8 @@
 package com.daniel.ege100.ui.mock
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.setValue
 import android.app.Application
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -95,12 +98,16 @@ import kotlinx.coroutines.launch
  * 16-й задачи (или сколько в варианте) — экран результата с прогнозом
  * ФИПИ-балла.
  */
-data class MockProblem(
+internal data class MockProblem(
     val problem: ProblemEntity,
     val typeNumber: Int,
+    val gaps: com.daniel.ege100.data.LetterTask? = null,
+    val controls: com.daniel.ege100.data.RussianAnswerFormat = com.daniel.ege100.data.RussianAnswerFormat(),
 )
 
-data class MockExamRunnerUi(
+internal data class ExamAnswer(val number: Int, val answer: String, val expected: String, val correct: Boolean)
+
+internal data class MockExamRunnerUi(
     val loading: Boolean = true,
     val plan: MockExamPlan? = null,
     val fipiVariant: FipiVariant? = null,
@@ -114,6 +121,8 @@ data class MockExamRunnerUi(
     val finished: Boolean = false,
     val durationMs: Long = 0L,
     val displayTitle: String = "Пробник",
+    val answers: List<ExamAnswer> = emptyList(),
+    val startElapsedMs: Long = 0L,
 )
 
 sealed class MockVerdict {
@@ -122,7 +131,7 @@ sealed class MockVerdict {
     data class Wrong(val expected: String) : MockVerdict()
 }
 
-class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app) {
+internal class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app) {
     private val catalogDao: CatalogDao = EgeDatabase.get(app).catalogDao()
     private val userDb = UserDataDatabase.get(app)
     private val attemptDao = userDb.attemptLogDao()
@@ -169,8 +178,16 @@ class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app) {
                 plan = plan,
                 fipiVariant = variant,
                 subject = subject,
-                problems = problems,
+                problems = if (subject == "rus") problems.map { mock ->
+                    val task = if (mock.typeNumber in 9..12)
+                        com.daniel.ege100.data.ProblemLetterGaps.find(ctx, mock.problem, mock.typeNumber)
+                    else null
+                    mock.copy(gaps = task, controls = if (task != null) {
+                        com.daniel.ege100.data.RussianAnswerFormat(numbers = task.rows.map { it.number.digitToChar() })
+                    } else com.daniel.ege100.data.answerControls(ctx, mock.problem, mock.typeNumber))
+                } else problems,
                 displayTitle = title,
+                startElapsedMs = android.os.SystemClock.elapsedRealtime(),
             )
         }
     }
@@ -208,14 +225,15 @@ class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app) {
         if (cur.verdict !is MockVerdict.None) return
         val current = cur.problems.getOrNull(cur.currentIndex) ?: return
         val typed = cur.userAnswer.trim()
-        if (typed.isBlank()) return
+        if (typed.isBlank() && cur.subject != "rus") return
         val expected = current.problem.answer?.trim().orEmpty()
         if (expected.isBlank()) {
             advanceWithResult(isCorrect = false, expected = expected, current = current)
             return
         }
         // Phase 4 Stage P4-C part А — Convention #48: единая логика.
-        val isCorrect = AnswerChecker.isCorrect(typed, expected, current.problem.answerFormat)
+        val isCorrect = AnswerChecker.isCorrect(typed, expected, current.problem.answerFormat,
+            orderedDigits = cur.subject == "rus" && current.typeNumber in setOf(8, 22))
         advanceWithResult(isCorrect = isCorrect, expected = expected, current = current)
     }
 
@@ -226,8 +244,10 @@ class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app) {
             verdict = if (isCorrect) MockVerdict.Correct(expected) else MockVerdict.Wrong(expected),
             correct = newCorrect,
             total = cur.total + 1,
+            answers = cur.answers + ExamAnswer(current.typeNumber, cur.userAnswer, expected, isCorrect),
         )
         // attempt_log с source=mock_exam (для internal) или fipi_exam (для fipi).
+        if (cur.userAnswer.isBlank()) return
         val source = if (fipiVariantId != null) "fipi_exam" else "mock_exam"
         viewModelScope.launch {
             attemptDao.insert(
@@ -296,7 +316,7 @@ class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app) {
 // ---------------------------------------------------------------------------
 
 @Composable
-fun MockExamRunnerScreen(
+internal fun MockExamRunnerScreen(
     planIndex: Int,
     subject: String,
     fipiVariantId: String?,
@@ -342,13 +362,23 @@ fun MockExamRunnerScreen(
 private fun RunnerBody(st: MockExamRunnerUi, vm: MockExamRunnerViewModel) {
     val haptic = LocalHapticFeedback.current
     LaunchedEffect(st.verdict) {
-        when (st.verdict) {
+        if (st.subject != "rus") when (st.verdict) {
             is MockVerdict.Correct -> haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             is MockVerdict.Wrong -> haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             else -> Unit
         }
     }
     Column(modifier = Modifier.fillMaxSize()) {
+        if (st.subject == "rus") {
+            val elapsed = androidx.compose.runtime.produceState(0L, st.startElapsedMs) {
+                while (true) {
+                    value = (android.os.SystemClock.elapsedRealtime() - st.startElapsedMs) / 1000
+                    kotlinx.coroutines.delay(1000)
+                }
+            }
+            Text("Время · %d:%02d".format(elapsed.value / 60, elapsed.value % 60),
+                color = LabelSecondary, modifier = Modifier.padding(start = 20.dp))
+        }
         AppleProgressBar(
             progress = (st.currentIndex + 1).toFloat() / st.problems.size,
             modifier = Modifier
@@ -369,6 +399,15 @@ private fun RunnerBody(st: MockExamRunnerUi, vm: MockExamRunnerViewModel) {
             modifier = Modifier.weight(1f),
         ) { idx ->
             val mock = st.problems.getOrNull(idx) ?: return@AnimatedContent
+            val letters = androidx.compose.runtime.remember(mock.problem.id) {
+                androidx.compose.runtime.mutableStateMapOf<String, String>()
+            }
+            var active by androidx.compose.runtime.remember(mock.problem.id) {
+                androidx.compose.runtime.mutableStateOf<String?>(null)
+            }
+            var word by androidx.compose.runtime.remember(mock.problem.id) {
+                androidx.compose.runtime.mutableStateOf<String?>(null)
+            }
             SmoothLazyColumn(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -386,11 +425,22 @@ private fun RunnerBody(st: MockExamRunnerUi, vm: MockExamRunnerViewModel) {
                 }
                 item("statement") {
                     AppleCard {
-                        HtmlRenderer(html = mock.problem.statementHtml, baseFontSizeSp = 17)
+                        val task = mock.gaps
+                        if (task == null) HtmlRenderer(html = mock.problem.statementHtml, baseFontSizeSp = 17)
+                        else com.daniel.ege100.ui.catalog.LetterTaskContent(task, letters, active, { active = it },
+                            { id, value ->
+                                if (st.verdict == MockVerdict.None) {
+                                    letters[id] = value.lowercase().filter { it in 'а'..'я' || it in "ё∅" }.take(3)
+                                }
+                            }, showAnswers = false, onToggleAnswers = null)
                     }
                 }
                 item("input") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (st.subject == "rus") {
+                            com.daniel.ege100.ui.catalog.RussianAnswerControls(mock.controls, st.userAnswer,
+                                vm::setAnswer, st.verdict == MockVerdict.None, word, { word = it })
+                        }
                         IosTextField(
                             value = st.userAnswer,
                             onValueChange = vm::setAnswer,
@@ -400,17 +450,19 @@ private fun RunnerBody(st: MockExamRunnerUi, vm: MockExamRunnerViewModel) {
                         when (val v = st.verdict) {
                             is MockVerdict.None -> {
                                 PrimaryButton(
-                                    text = "Ответить",
+                                    text = if (st.subject == "rus" && st.userAnswer.isBlank()) "Пропустить" else "Ответить",
                                     onClick = { vm.check() },
-                                    enabled = st.userAnswer.isNotBlank(),
+                                    enabled = st.subject == "rus" || st.userAnswer.isNotBlank(),
                                 )
                             }
                             is MockVerdict.Correct -> {
-                                VerdictBanner(correct = true, expected = v.expected)
+                                if (st.subject == "rus") Text("Ответ сохранён", color = Label)
+                                else VerdictBanner(correct = true, expected = v.expected)
                                 PrimaryButton(text = "Далее →", onClick = vm::next)
                             }
                             is MockVerdict.Wrong -> {
-                                VerdictBanner(correct = false, expected = v.expected)
+                                if (st.subject == "rus") Text("Ответ сохранён", color = Label)
+                                else VerdictBanner(correct = false, expected = v.expected)
                                 PrimaryButton(text = "Далее →", onClick = vm::next)
                             }
                         }
@@ -483,7 +535,8 @@ private fun FinishedScreen(
                 .padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("✓", fontSize = 64.sp, color = SystemGreen, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.size(12.dp))
                 Text(
@@ -505,7 +558,7 @@ private fun FinishedScreen(
                                 modifier = Modifier.weight(1f),
                             )
                             Text("$score", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = SystemGreen)
-                            Text(" /100", fontSize = 13.sp, color = LabelSecondary, modifier = Modifier.padding(bottom = 4.dp))
+                            Text(" /100 · прогноз", fontSize = 13.sp, color = LabelSecondary, modifier = Modifier.padding(bottom = 4.dp))
                         }
                         Spacer(Modifier.height(6.dp))
                         AppleProgressBar(progress = acc)
@@ -518,6 +571,12 @@ private fun FinishedScreen(
                     }
                 }
                 Spacer(Modifier.size(24.dp))
+                if (st.subject == "rus") {
+                    st.answers.filterNot { it.correct }.forEach { item ->
+                        Text("№${item.number} · ${item.answer.ifBlank { "Пропущено" }} → ${item.expected}",
+                            color = Label, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                    }
+                }
                 PrimaryButton(text = "Готово", onClick = onClose)
                 Spacer(Modifier.size(10.dp))
                 SecondaryButton(

@@ -55,6 +55,7 @@ data class AppSettings(
      * (задача из тренажёра на это же слово) перед Grade. Default ON.
      */
     val srsPracticeAfterCard: Boolean = true,
+    val practiceGoal: Int = 10,
 )
 
 private val Context.appSettingsStore by preferencesDataStore("app_settings")
@@ -68,6 +69,7 @@ object AppSettingsStore {
     private val USE_LETTER_CHOICES = booleanPreferencesKey("use_letter_choices")
     private val SWIPE_HINTS_SHOWN = booleanPreferencesKey("swipe_hints_shown")
     private val SRS_DAILY_LIMIT = intPreferencesKey("srs_daily_limit")
+    private val PRACTICE_GOAL = intPreferencesKey("practice_goal")
     private val SRS_PRACTICE_AFTER_CARD = booleanPreferencesKey("srs_practice_after_card")
 
     fun settingsFlow(context: Context): Flow<AppSettings> =
@@ -82,6 +84,7 @@ object AppSettingsStore {
                 swipeHintsShown = prefs[SWIPE_HINTS_SHOWN] ?: false,
                 srsDailyLimit = (prefs[SRS_DAILY_LIMIT] ?: 50).coerceIn(10, 200),
                 srsPracticeAfterCard = prefs[SRS_PRACTICE_AFTER_CARD] ?: true,
+                practiceGoal = (prefs[PRACTICE_GOAL] ?: 10).coerceIn(5, 50),
             )
         }
 
@@ -106,6 +109,10 @@ object AppSettingsStore {
 
     suspend fun setNotifyReminders(context: Context, value: Boolean) {
         context.appSettingsStore.edit { it[NOTIFY_REMINDERS] = value }
+    }
+
+    suspend fun setPracticeGoal(context: Context, goal: Int) {
+        context.appSettingsStore.edit { it[PRACTICE_GOAL] = goal.coerceIn(5, 50) }
     }
 
     suspend fun setUseLetterChoices(context: Context, value: Boolean) {
@@ -140,6 +147,7 @@ object AppSettingsStore {
             prefs[SWIPE_HINTS_SHOWN] = settings.swipeHintsShown
             prefs[SRS_DAILY_LIMIT] = settings.srsDailyLimit.coerceIn(10, 200)
             prefs[SRS_PRACTICE_AFTER_CARD] = settings.srsPracticeAfterCard
+            prefs[PRACTICE_GOAL] = settings.practiceGoal.coerceIn(5, 50)
         }
     }
 }

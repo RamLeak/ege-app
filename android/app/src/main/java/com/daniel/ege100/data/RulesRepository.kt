@@ -53,6 +53,9 @@ object RulesRepository {
      * @param subjectSlug "mathb" или "rus" (значение в БД).
      * @param typeNumber  номер типа задачи (1..27).
      */
+    suspend fun russianRules(context: Context): List<RuleEntry> =
+        load(context).rules.values.filter { it.subject == "rus" }.sortedBy { it.type_number }
+
     suspend fun getRule(context: Context, subjectSlug: String, typeNumber: Int): RuleEntry? {
         val dict = load(context)
         val key = when (subjectSlug) {

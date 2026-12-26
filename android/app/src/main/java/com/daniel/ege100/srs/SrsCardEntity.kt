@@ -75,6 +75,9 @@ data class SrsCardRecord(
 
 @Dao
 interface SrsCardDao {
+    @androidx.room.Update
+    suspend fun update(card: SrsCardEntity)
+
 
     /**
      * Добавить карточку. При конфликте (карточка уже есть для этого

@@ -16,6 +16,9 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface ErrorLogDao {
 
+    @Query("UPDATE error_log SET is_resolved = 1 WHERE problem_id = :id AND timestamp <= :time AND is_resolved = 0")
+    suspend fun markResolvedThrough(id: Long, time: Long)
+
     @Insert
     suspend fun insert(error: ErrorLogEntity): Long
 

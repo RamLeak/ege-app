@@ -78,6 +78,8 @@ data class ProblemListState(
     val canLoadMore: Boolean = false,
     /** problem_id → последняя попытка (true = correct, false = wrong). */
     val lastAttempts: Map<Long, Boolean> = emptyMap(),
+    val unsolvedOnly: Boolean = false,
+    val solved: Set<Long> = emptySet(),
 )
 
 class ProblemListViewModel(app: Application) : AndroidViewModel(app) {
@@ -89,24 +91,33 @@ class ProblemListViewModel(app: Application) : AndroidViewModel(app) {
     private var typeId: Long = 0
     private var subtypeId: Long? = null
 
+    private var ids: List<Long> = emptyList()
+    private var loadJob: kotlinx.coroutines.Job? = null
+
     fun init(typeId: Long, subtypeId: Long?) {
-        if (this.typeId == typeId && this.subtypeId == subtypeId && _state.value.problems.isNotEmpty()) return
+        val sameList = this.typeId == typeId && this.subtypeId == subtypeId
         this.typeId = typeId
         this.subtypeId = subtypeId
-        viewModelScope.launch {
-            val type = dao.getType(typeId)
-            val subtype = subtypeId?.let { dao.getSubtype(it) }
-            val total = if (subtypeId != null) dao.countProblemsBySubtype(subtypeId) else dao.countProblemsByType(typeId)
-            val page = fetchPage(offset = 0)
-            val attempts = fetchAttempts(page.map { it.id })
+        refresh(if (sameList) _state.value.unsolvedOnly else false)
+    }
+
+    fun refresh(unsolvedOnly: Boolean) {
+        loadJob?.cancel()
+        val typeKey = typeId
+        val subtypeKey = subtypeId
+        _state.value = _state.value.copy(unsolvedOnly = unsolvedOnly, loading = true)
+        loadJob = viewModelScope.launch {
+            val type = dao.getType(typeKey)
+            val subtype = subtypeKey?.let { dao.getSubtype(it) }
+            val candidates = if (subtypeKey == null) dao.getProblemIdsByType(typeKey)
+                else dao.getProblemIdsBySubtype(subtypeKey)
+            val solved = attemptDao.getSolvedIds().toHashSet()
+            ids = candidates.filter { !unsolvedOnly || it !in solved }.sorted()
+            val page = fetchPage(0)
             _state.value = ProblemListState(
-                type = type,
-                subtype = subtype,
-                problems = page,
-                total = total,
-                loading = false,
-                canLoadMore = page.size < total,
-                lastAttempts = attempts,
+                type = type, subtype = subtype, problems = page, total = ids.size, loading = false,
+                canLoadMore = page.size < ids.size, lastAttempts = fetchAttempts(page.map { it.id }),
+                unsolvedOnly = unsolvedOnly, solved = solved,
             )
         }
     }
@@ -115,51 +126,26 @@ class ProblemListViewModel(app: Application) : AndroidViewModel(app) {
         val cur = _state.value
         if (cur.loading || !cur.canLoadMore) return
         _state.value = cur.copy(loading = true)
-        viewModelScope.launch {
-            val next = fetchPage(offset = cur.problems.size)
+        loadJob = viewModelScope.launch {
+            val next = fetchPage(cur.problems.size)
             val combined = cur.problems + next
-            // Только новые ID — старые статусы уже в Map. Дозагрузка не
-            // переписывает существующие записи.
             val newAttempts = fetchAttempts(next.map { it.id })
             _state.value = cur.copy(
-                problems = combined,
-                loading = false,
-                canLoadMore = combined.size < cur.total,
+                problems = combined, loading = false, canLoadMore = combined.size < cur.total,
                 lastAttempts = cur.lastAttempts + newAttempts,
             )
         }
     }
 
-    /**
-     * Обновить attempt-статусы для уже загруженных задач. Зовётся при
-     * возврате на экран — пользователь мог решить задачу из этого списка
-     * и нажать ←, мы должны перекрасить карточку. LaunchedEffect(Unit)
-     * в ProblemListScreen триггерит это.
-     */
-    fun refreshAttempts() {
-        val ids = _state.value.problems.map { it.id }
-        if (ids.isEmpty()) return
-        viewModelScope.launch {
-            val attempts = fetchAttempts(ids)
-            _state.value = _state.value.copy(lastAttempts = attempts)
-        }
-    }
-
-    private suspend fun fetchAttempts(ids: List<Long>): Map<Long, Boolean> {
-        if (ids.isEmpty()) return emptyMap()
-        return attemptDao.getLastAttempts(ids).associate { it.problemId to it.isCorrect }
-    }
+    private suspend fun fetchAttempts(ids: List<Long>): Map<Long, Boolean> =
+        if (ids.isEmpty()) emptyMap()
+        else attemptDao.getLastAttempts(ids).associate { it.problemId to it.isCorrect }
 
     private suspend fun fetchPage(offset: Int): List<ProblemPreview> {
-        val sid = subtypeId
-        val rows = if (sid != null) {
-            dao.getProblemsBySubtype(sid, PAGE_SIZE, offset)
-        } else {
-            dao.getProblemsByType(typeId, PAGE_SIZE, offset)
-        }
-        return withContext(Dispatchers.Default) {
-            rows.map { ProblemPreview(it.id, preview(it.html)) }
-        }
+        val page = ids.drop(offset).take(PAGE_SIZE)
+        if (page.isEmpty()) return emptyList()
+        val rows = dao.getStatements(page)
+        return withContext(Dispatchers.Default) { rows.map { ProblemPreview(it.id, preview(it.html)) } }
     }
 }
 
@@ -185,11 +171,6 @@ fun ProblemListScreen(
     vm: ProblemListViewModel = viewModel(),
 ) {
     LaunchedEffect(typeId, subtypeId) { vm.init(typeId, subtypeId) }
-    // Phase 4 Stage P4-D2 part А — обновление подсветки после возврата
-    // с ProblemDetailScreen. Compose Navigation 2.8 пересоздаёт composable
-    // при возврате через popBackStack, и `LaunchedEffect(Unit)` срабатывает
-    // заново — пользователь видит свежий фон после решения задачи.
-    LaunchedEffect(Unit) { vm.refreshAttempts() }
     val st by vm.state.collectAsState()
 
     val title = st.subtype?.title ?: st.type?.let { "№${it.number}" } ?: "Задачи"
@@ -226,18 +207,24 @@ fun ProblemListScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     item("counter") {
+                        androidx.compose.material3.FilterChip(
+                            selected = st.unsolvedOnly,
+                            onClick = { vm.refresh(!st.unsolvedOnly) },
+                            label = { Text("Только нерешённые") },
+                        )
                         Text(
-                            text = "Показано ${st.problems.size} из ${st.total}",
+                            text = if (st.unsolvedOnly && st.total == 0) "Все задания решены"
+                                else "Показано ${st.problems.size} из ${st.total}",
                             fontSize = 13.sp,
                             color = LabelTertiary,
                             modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
                         )
                     }
                     items(st.problems, key = { it.id }) { p ->
-                        val status = when (st.lastAttempts[p.id]) {
-                            true -> AttemptStatus.CORRECT
-                            false -> AttemptStatus.WRONG
-                            null -> AttemptStatus.NOT_ATTEMPTED
+                        val status = when {
+                            p.id in st.solved -> AttemptStatus.CORRECT
+                            st.lastAttempts[p.id] == false -> AttemptStatus.WRONG
+                            else -> AttemptStatus.NOT_ATTEMPTED
                         }
                         ProblemPreviewCard(
                             problem = p,

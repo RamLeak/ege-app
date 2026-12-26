@@ -13,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -52,16 +53,71 @@ internal fun quizBank(categories: List<AccentCategory>, blanks: List<WordBlank>)
     }
 }
 
+private object QuizBank {
+    private val lock = kotlinx.coroutines.sync.Mutex()
+    private var cached: List<QuizWord>? = null
+
+    suspend fun load(context: Context): List<QuizWord> = lock.withLock {
+        cached ?: withContext(Dispatchers.Default) {
+            val words = quizBank(AccentWordsRepository.load(context).categories,
+                requireNotNull(WordBlanksRepository.loadType(context, 9)).words)
+            val gaps = (10..12).flatMap { type ->
+                WordBlanksRepository.loadType(context, type)?.words.orEmpty().mapNotNull { item ->
+                    val options = WordBlankChoices.choicesFor(item.answer)
+                    if (options.size < 2 || item.masked.replace("..", item.answer) != item.full) null
+                    else QuizWord(item.full, quizTitles.getValue(type), "t$type", item.masked, item.answer, options)
+                }
+            }
+            val paronyms = ParonymsRepository.load(context).filter { it.wrong_word.lowercase() != it.correct_word.lowercase() }
+                .map { item ->
+                    QuizWord("${item.wrong_word.lowercase()}/${item.correct_word.lowercase()}",
+                        "Паронимы", "paronym", item.sentence, item.correct_word,
+                        listOf(item.correct_word, item.wrong_word.lowercase()).sorted())
+                }
+            val pleonasms = PleonasmsRepository.load(context).mapNotNull { item ->
+                val options = Regex("[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*")
+                    .findAll(item.sentence.lowercase()).map { it.value }.distinct().toList()
+                if (item.extra_word.lowercase() !in options) null
+                else QuizWord(item.extra_word.lowercase(), "Лишнее слово", "pleonasm", item.sentence,
+                    item.extra_word.lowercase(), options)
+            }
+            val forms = CollocationsRepository.load(context).mapNotNull { item ->
+                val prompt = item.items.getOrNull(item.wrong_index) ?: return@mapNotNull null
+                val correct = item.correct_answers.firstOrNull() ?: return@mapNotNull null
+                QuizWord(item.wrong_word_in_phrase.lowercase(), "Формы слов", "grammar_form", prompt,
+                    correct, emptyList(), item.correct_answers.toSet())
+            }
+            (words + paronyms + pleonasms + forms + gaps).distinctBy { it.key }
+        }.also { cached = it }
+    }
+}
+
 internal data class Mark(val question: QuizWord, val answer: String) {
-    val right get() = answer == question.correct
+    val right get() = answer.trim().lowercase() in question.answerVariants.map { it.lowercase() }
 }
 
 internal class QuizViewModel(app: Application) : AndroidViewModel(app) {
+    var lists by mutableStateOf<Map<String, Set<String>>>(emptyMap())
+        private set
+
+    fun saveList(name: String) {
+        val title = name.trim().take(40)
+        if (title.isBlank() || picked.isEmpty()) return
+        val words = picked
+        lists = lists + (title to words)
+        viewModelScope.launch { UserStatsStore.saveQuizList(getApplication(), title, words) }
+    }
+
+    fun openList(name: String) {
+        val keys = lists[name] ?: return
+        pick(keys.intersect(bank.map { it.key }.toSet()).take(50).toSet())
+    }
+
     var picked by mutableStateOf<Set<String>>(emptySet())
         private set
 
     fun pick(keys: Set<String>) {
-        if (keys.size > 20) return
+        if (keys.size > 50) return
         picked = keys
         viewModelScope.launch { UserStatsStore.saveQuizWords(getApplication(), keys) }
     }
@@ -91,19 +147,20 @@ internal class QuizViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val ctx = getApplication<Application>()
             try {
-                val words = withContext(Dispatchers.Default) {
-                    quizBank(AccentWordsRepository.load(ctx).categories,
-                        requireNotNull(WordBlanksRepository.loadType(ctx, 9)).words)
-                }
+                val words = QuizBank.load(ctx)
                 check(words.isNotEmpty())
                 if (daily) {
                     val (history, midnight) = practiceWindow(ctx)
                     val accents = AccentErrorsStore.snapshot(ctx)
                     val gaps = WordBlankErrorsStore.getAll(ctx)[9].orEmpty()
                     val missed = words.filter { it.word in accents || it.prompt in gaps }.map { it.key }.toSet()
-                    start(withContext(Dispatchers.Default) { dailyWords(words, history, midnight, missed) }, false)
+                    val goal = AppSettingsStore.snapshot(ctx).practiceGoal
+                    start(withContext(Dispatchers.Default) {
+                        dailyWords(words, history, midnight, missed, goal = goal, extraTypes = true)
+                    }, false)
                 }
                 picked = UserStatsStore.quizWords(ctx).intersect(words.map { it.key }.toSet())
+                lists = UserStatsStore.savedQuizzes(ctx)
                 bank = words
             } catch (e: CancellationException) {
                 throw e
@@ -131,7 +188,7 @@ internal class QuizViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun submit(q: QuizWord, answer: String) {
-        if (saving || checked || q != current || answer !in q.options) return
+        if (saving || checked || q != current || answer.isBlank() || (q.options.isNotEmpty() && answer !in q.options)) return
         saving = true
         error = null
         val mark = Mark(q, answer)
@@ -147,10 +204,18 @@ internal class QuizViewModel(app: Application) : AndroidViewModel(app) {
                 marks = marks + mark
                 checked = !exam
                 if (!mark.right) {
-                    if (q.type == 4) AccentErrorsStore.recordError(ctx, q.word)
-                    else WordBlankErrorsStore.recordError(ctx, 9, q.prompt)
-                    SrsRepository.addCardOnMistake(ctx, q.word,
-                        if (q.type == 4) "accent" else "word_blank", q.category)
+                    when (q.type) {
+                        4 -> {
+                            AccentErrorsStore.recordError(ctx, q.word)
+                            SrsRepository.addCardOnMistake(ctx, q.word, "accent", q.category)
+                        }
+                        5 -> SrsRepository.addCardOnMistake(ctx, q.word, "paronym", "paronym")
+                        6 -> SrsRepository.addCardOnMistake(ctx, q.word, "pleonasm", "pleonasm")
+                        in 9..12 -> {
+                            WordBlankErrorsStore.recordError(ctx, q.type, q.prompt)
+                            SrsRepository.addCardOnMistake(ctx, q.word, "word_blank", q.category)
+                        }
+                    }
                 }
                 UserStatsStore.recordAttempt(ctx, "rus", q.type, null, mark.right)
                 if (mark.right) UserStatsStore.incrementTrainerWordsLearned(ctx)

@@ -101,7 +101,7 @@ sealed class CheckResult {
     data object SkippedEmpty : CheckResult()
 }
 
-data class ProblemUiState(
+internal data class ProblemUiState(
     val loading: Boolean = true,
     val problem: ProblemEntity? = null,
     val solution: SolutionEntity? = null,
@@ -120,9 +120,15 @@ data class ProblemUiState(
     val fromErrors: Boolean = false,
     /** Phase 3 Stage C — timestamp когда задача стала видимой пользователю (для durationMs). */
     val openedAtMs: Long = 0L,
+    val letterTask: com.daniel.ege100.data.LetterTask? = null,
+    val answerControls: com.daniel.ege100.data.RussianAnswerFormat = com.daniel.ege100.data.RussianAnswerFormat(),
+    val letters: Map<String, String> = emptyMap(),
+    val showCorrectLetters: Boolean = false,
+    val solved: Boolean = false,
+    val selectedWord: String? = null,
 )
 
-class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) {
+internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) {
     private val dao: CatalogDao = EgeDatabase.get(app).catalogDao()
     private val userDb = UserDataDatabase.get(app)
     private val errorLogDao = userDb.errorLogDao()
@@ -134,6 +140,8 @@ class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) {
     private var typeId: Long = -1
     private var subtypeId: Long? = null
     private var fromErrors: Boolean = false
+    private var loadJob: kotlinx.coroutines.Job? = null
+    private var ids: List<Long> = emptyList()
 
     fun start(problemId: Long, typeId: Long, subtypeId: Long?, fromErrors: Boolean = false) {
         if (this.initialProblemId == problemId &&
@@ -146,43 +154,51 @@ class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) {
         this.typeId = typeId
         this.subtypeId = subtypeId
         this.fromErrors = fromErrors
+        ids = emptyList()
         loadProblem(problemId)
     }
 
     private fun loadProblem(problemId: Long) {
-        viewModelScope.launch {
-            _state.value = _state.value.copy(loading = true)
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            val previous = _state.value
+            _state.value = previous.copy(loading = true)
             val problem = dao.getProblem(problemId) ?: run {
                 _state.value = ProblemUiState(loading = false)
                 return@launch
             }
-            val solution = dao.getSolution(problemId)
-            val type = dao.getType(typeId)
-            val subtype = subtypeId?.let { dao.getSubtype(it) }
-            val subject = dao.getSubject(problem.subjectId)
+            val type = previous.type?.takeIf { it.id == problem.typeId } ?: dao.getType(problem.typeId)
             val sid = subtypeId
-            val position = if (sid != null) dao.positionInSubtype(problemId, sid)
-                           else dao.positionInType(problemId, typeId)
-            val total = if (sid != null) dao.countProblemsBySubtype(sid)
-                        else dao.countProblemsByType(typeId)
-            val nextId = if (sid != null) dao.nextProblemIdInSubtype(problemId, sid)
-                         else dao.nextProblemIdInType(problemId, typeId)
-            val prevId = if (sid != null) dao.prevProblemIdInSubtype(problemId, sid)
-                         else dao.prevProblemIdInType(problemId, typeId)
+            val subtype = sid?.let { id -> previous.subtype?.takeIf { it.id == id } ?: dao.getSubtype(id) }
+            val subject = previous.subject?.takeIf { it.id == problem.subjectId } ?: dao.getSubject(problem.subjectId)
+            if (ids.isEmpty() && !fromErrors) {
+                ids = (if (sid == null) dao.getProblemIdsByType(typeId) else dao.getProblemIdsBySubtype(sid)).sorted()
+            }
+            val index = ids.binarySearch(problemId)
+            val letterTask = if (subject?.slug == "rus" && type?.number in 9..12)
+                com.daniel.ege100.data.ProblemLetterGaps.find(getApplication(), problem, type!!.number)
+                else null
+            val answerControls = if (subject?.slug == "rus" && type != null) {
+                if (letterTask != null) {
+                    com.daniel.ege100.data.RussianAnswerFormat(numbers = letterTask.rows.map { it.number.digitToChar() })
+                } else com.daniel.ege100.data.answerControls(getApplication(), problem, type.number)
+            } else com.daniel.ege100.data.RussianAnswerFormat()
             val rule = if (type != null && subject != null) {
                 RulesRepository.getRule(getApplication(), subject.slug, type.number)
             } else null
             _state.value = ProblemUiState(
                 loading = false,
                 problem = problem,
-                solution = solution,
                 type = type,
                 subtype = subtype,
                 subject = subject,
-                position = position,
-                total = total,
-                hasPrev = prevId != null && !fromErrors,
-                hasNext = nextId != null && !fromErrors,
+                position = index + 1,
+                total = ids.size,
+                hasPrev = index > 0,
+                hasNext = index >= 0 && index < ids.lastIndex,
+                letterTask = letterTask,
+                answerControls = answerControls,
+                solved = attemptLogDao.wasSolved(problem.id),
                 userAnswer = "",
                 checkResult = CheckResult.Idle,
                 isSolutionExpanded = false,
@@ -190,35 +206,74 @@ class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) {
                 fromErrors = fromErrors,
                 openedAtMs = System.currentTimeMillis(),
             )
+            if (subject?.slug == "rus" && !fromErrors) {
+                UserStatsStore.rememberRussianProblem(getApplication(),
+                    com.daniel.ege100.data.LastRussianProblem(problem.id, problem.typeId, sid))
+            }
         }
     }
 
     fun setAnswer(v: String) { _state.value = _state.value.copy(userAnswer = v) }
 
+    fun selectWord(word: String) {
+        _state.value = _state.value.copy(selectedWord = word)
+    }
+
+    fun selfAssess(solved: Boolean) {
+        val cur = _state.value
+        if (!cur.isSolutionExpanded || cur.checkResult != CheckResult.Idle) return
+        _state.value = cur.copy(
+            solved = cur.solved || solved,
+            checkResult = if (solved) CheckResult.Correct else CheckResult.SkippedEmpty,
+        )
+        recordAttempt(cur, solved)
+    }
+
+    fun putLetter(id: String, value: String) {
+        val cur = _state.value
+        val normalized = if (value == "∅") value else value.lowercase().filter { it in 'а'..'я' || it == 'ё' }.take(3)
+        _state.value = cur.copy(letters = if (normalized.isEmpty()) cur.letters - id
+            else cur.letters + (id to normalized))
+    }
+
+    fun toggleLetters() {
+        val cur = _state.value
+        _state.value = cur.copy(showCorrectLetters = !cur.showCorrectLetters)
+    }
+
     fun check() {
         val cur = _state.value
         val expected = cur.problem?.answer
         if (expected.isNullOrBlank()) {
-            _state.value = cur.copy(checkResult = CheckResult.SkippedEmpty, isSolutionExpanded = true)
+            _state.value = cur.copy(checkResult = CheckResult.SkippedEmpty)
+            openSolution()
             return
         }
         val typed = cur.userAnswer
         if (typed.isBlank()) {
-            _state.value = cur.copy(checkResult = CheckResult.SkippedEmpty, isSolutionExpanded = true)
+            _state.value = cur.copy(checkResult = CheckResult.SkippedEmpty)
+            openSolution()
             return
         }
         // Phase 3 part В + Г: записываем попытку **только** при первом нажатии
         // «Проверить» (когда checkResult ещё Idle). Повторные клики не идут в
         // статистику — повторные ответы — это та же задача.
         val isFirstCheck = cur.checkResult is CheckResult.Idle
-        val correct = AnswerChecker.isCorrect(typed, expected, cur.problem.answerFormat)
+        val wrongWord = cur.answerControls.wrongWord
+        val correctionMatches = wrongWord == null || cur.selectedWord == null || wrongWord == cur.selectedWord
+        val correct = correctionMatches && AnswerChecker.isCorrect(typed, expected, cur.problem.answerFormat,
+            orderedDigits = cur.subject?.slug == "rus" && cur.type?.number in setOf(8, 22))
+        // Keep the result of the first attempt and record a subsequent successful correction.
         // Phase 4 Stage P4-D2 part Г (Convention #67) — breadcrumb для crash report.
         com.daniel.ege100.data.BreadcrumbLog.add(
             "ProblemCheck: id=${cur.problem.id}, user='${typed.take(20)}', correct=$correct",
         )
-        _state.value = if (correct) cur.copy(checkResult = CheckResult.Correct)
-                       else cur.copy(checkResult = CheckResult.Wrong(expected), isSolutionExpanded = true)
-        if (isFirstCheck) recordAttempt(cur, correct)
+        _state.value = cur.copy(
+            checkResult = if (correct) CheckResult.Correct else CheckResult.Wrong(expected),
+            solved = cur.solved || correct,
+        )
+        if (!correct) openSolution()
+        if (isFirstCheck || (correct && cur.checkResult != CheckResult.Correct)) recordAttempt(cur, correct)
     }
 
     private fun recordAttempt(cur: ProblemUiState, isCorrect: Boolean) {
@@ -229,14 +284,6 @@ class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) {
         val now = System.currentTimeMillis()
         val durationMs = if (cur.openedAtMs > 0L) (now - cur.openedAtMs).coerceAtLeast(0L) else 0L
         viewModelScope.launch {
-            UserStatsStore.recordAttempt(
-                context = getApplication(),
-                subject = key,
-                typeNumber = type.number,
-                subtypeId = problem.subtypeId,
-                isCorrect = isCorrect,
-            )
-            StreakStore.onProblemSolved(getApplication())
             // Phase 3 Stage C — пишем в attempt_log (всегда) и error_log (при ошибке).
             attemptLogDao.insert(
                 AttemptLogEntity(
@@ -250,6 +297,14 @@ class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) {
                     source = if (cur.fromErrors) "errors_retry" else "problem",
                 ),
             )
+            UserStatsStore.recordAttempt(
+                context = getApplication(),
+                subject = key,
+                typeNumber = type.number,
+                subtypeId = problem.subtypeId,
+                isCorrect = isCorrect,
+            )
+            StreakStore.onProblemSolved(getApplication())
             if (!isCorrect) {
                 val expected = problem.answer.orEmpty()
                 if (expected.isNotBlank()) {
@@ -263,7 +318,7 @@ class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) {
                         ),
                     )
                 }
-            } else if (cur.fromErrors) {
+            } else {
                 // Phase 3 Stage C — при правильном ответе в режиме «Перерешать»
                 // помечаем все неперерешённые записи этой задачи как resolved.
                 errorLogDao.markAllResolvedFor(problem.id)
@@ -272,27 +327,41 @@ class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleSolution() {
-        _state.value = _state.value.copy(isSolutionExpanded = !_state.value.isSolutionExpanded)
+        if (_state.value.isSolutionExpanded) _state.value = _state.value.copy(isSolutionExpanded = false)
+        else openSolution()
     }
 
-    fun goNext() {
+    private fun openSolution() {
         val cur = _state.value
-        val pid = cur.problem?.id ?: return
-        viewModelScope.launch {
-            val nextId = if (subtypeId != null) dao.nextProblemIdInSubtype(pid, subtypeId!!)
-                         else dao.nextProblemIdInType(pid, typeId)
-            if (nextId != null) loadProblem(nextId)
+        val id = cur.problem?.id ?: return
+        _state.value = cur.copy(isSolutionExpanded = true)
+        if (cur.solution == null) viewModelScope.launch {
+            val solution = dao.getSolution(id)
+            val latest = _state.value
+            if (latest.problem?.id == id && !latest.loading) _state.value = latest.copy(solution = solution)
         }
     }
 
-    fun goPrev() {
+    fun goNext() = goRelative(1)
+    fun goPrev() = goRelative(-1)
+
+    fun nextUnsolved() {
         val cur = _state.value
-        val pid = cur.problem?.id ?: return
+        if (!cur.hasNext || cur.loading) return
+        val id = cur.problem?.id ?: return
         viewModelScope.launch {
-            val prevId = if (subtypeId != null) dao.prevProblemIdInSubtype(pid, subtypeId!!)
-                         else dao.prevProblemIdInType(pid, typeId)
-            if (prevId != null) loadProblem(prevId)
+            val solved = attemptLogDao.getSolvedIds().toHashSet()
+            ids.drop(cur.position).firstOrNull { it !in solved }?.let {
+                if (_state.value.problem?.id == id && !_state.value.loading) loadProblem(it)
+            } ?: android.widget.Toast.makeText(getApplication<Application>(), "Дальше все задания решены",
+                android.widget.Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun goRelative(step: Int) {
+        val cur = _state.value
+        if (cur.loading || fromErrors) return
+        ids.getOrNull(cur.position - 1 + step)?.let(::loadProblem)
     }
 }
 
@@ -305,7 +374,7 @@ class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) {
 // ---------------------- UI ----------------------
 
 @Composable
-fun ProblemDetailScreen(
+internal fun ProblemDetailScreen(
     problemId: Long,
     typeId: Long,
     subtypeId: Long?,
@@ -493,7 +562,14 @@ private fun ProblemBody(
         // --- Условие ---
         item("statement_$keyForReset") {
             AppleCard {
-                HtmlRenderer(html = problem.statementHtml, baseFontSizeSp = 18)
+                val task = st.letterTask
+                if (task == null) HtmlRenderer(html = problem.statementHtml, baseFontSizeSp = 18)
+                else {
+                    var active by remember(problem.id) { mutableStateOf<String?>(null) }
+                    LetterTaskContent(task, st.letters, active, { active = it }, vm::putLetter,
+                        st.showCorrectLetters, if (st.checkResult is CheckResult.Correct ||
+                            st.checkResult is CheckResult.Wrong || st.isSolutionExpanded) vm::toggleLetters else null)
+                }
             }
         }
 
@@ -506,6 +582,11 @@ private fun ProblemBody(
                 )
                 val isCorrect = st.checkResult is CheckResult.Correct
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (st.solved) Text("Задание уже решено", color = SystemGreen)
+                    androidx.compose.runtime.key(problem.id) {
+                        RussianAnswerControls(st.answerControls, st.userAnswer, vm::setAnswer, !isCorrect,
+                            st.selectedWord, vm::selectWord)
+                    }
                     IosTextField(
                         value = st.userAnswer,
                         onValueChange = vm::setAnswer,
@@ -533,14 +614,14 @@ private fun ProblemBody(
                     // остаётся «Проверить» (повторный клик допустим).
                     PrimaryButton(
                         text = when {
-                            isCorrect && st.hasNext -> "Далее →"
+                            isCorrect && st.hasNext -> "Следующее нерешённое"
                             isCorrect -> "Готово"
                             st.userAnswer.isBlank() -> "Показать решение"
                             else -> "Проверить"
                         },
                         onClick = {
                             if (isCorrect) {
-                                if (st.hasNext) vm.goNext()
+                                if (st.hasNext) vm.nextUnsolved()
                             } else {
                                 vm.check()
                             }
@@ -593,10 +674,18 @@ private fun ProblemBody(
         // --- Плашка результата ---
         item("verdict_$keyForReset") {
             VerdictBanner(result = st.checkResult)
+            if (st.checkResult is CheckResult.Wrong && st.selectedWord != null) {
+                st.answerControls.wrongWord?.let { Text("Слово с ошибкой — ${it.lowercase()}", color = Label) }
+            }
         }
 
         // --- Авторское решение ---
         val sol = st.solution
+        if (sol == null && !st.isSolutionExpanded && hasAnswer) {
+            item("show_solution_$keyForReset") {
+                SecondaryButton("Показать решение", vm::toggleSolution)
+            }
+        }
         if (sol != null) {
             item("solution_$keyForReset") {
                 ExpandableSolution(
@@ -604,6 +693,16 @@ private fun ProblemBody(
                     onToggle = { vm.toggleSolution() },
                     html = sol.solutionHtml,
                 )
+            }
+        }
+
+        if (!hasAnswer && st.isSolutionExpanded && sol != null && st.checkResult == CheckResult.Idle) {
+            item("self_assessment_$keyForReset") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Сравни свой ответ с решением", color = Label)
+                    PrimaryButton("Отметить решённым", { vm.selfAssess(true) })
+                    SecondaryButton("Нужно повторить", { vm.selfAssess(false) })
+                }
             }
         }
 
