@@ -1,0 +1,27 @@
+name: Publish signed Russian practice APK
+on:
+  push:
+    branches: [publish-practice-3169f3f]
+    paths: [.github/workflows/publish-practice.yml]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Restore resources and verify the signed APK byte for byte
+        run: |
+          python3 parser/restore_assets.py
+          python3 publish-practice.py
+      - name: Publish the verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.1.0-practice EGE100-Russian.apk \
+            --repo RamLeak/ege-app --target 3169f3fda52028065920059bd3b0124c8f2f5dd5 \
+            --title 'ЕГЭ · Русский — квизы и план подготовки' \
+            --notes-file practice-notes.md --latest
