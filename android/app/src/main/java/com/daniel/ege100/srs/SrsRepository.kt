@@ -2,6 +2,7 @@ package com.daniel.ege100.srs
 
 import android.content.Context
 import com.daniel.ege100.data.EgeDatabase
+import com.daniel.ege100.data.additionalRoots
 import com.daniel.ege100.data.UserDataDatabase
 
 /**
@@ -141,6 +142,11 @@ object SrsRepository {
         context: Context,
         card: SrsCardEntity,
     ): CardTexts {
+        if (card.kind == "word_blank" && card.subtype == "t9") {
+            additionalRoots.find { it.full == card.word }?.let {
+                return CardTexts("Правильное написание — ${it.full}.", it.rule_hint, null, null)
+            }
+        }
         val dao = EgeDatabase.get(context).trainerExplanationDao()
         val exact = dao.getExact(card.word, card.kind, card.subtype)
             ?: dao.get(card.word, card.kind)

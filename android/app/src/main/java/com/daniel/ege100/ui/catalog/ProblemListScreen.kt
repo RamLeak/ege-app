@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Box
 import com.daniel.ege100.ui.common.SmoothLazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Scaffold
@@ -37,7 +36,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.daniel.ege100.data.EgeDatabase
-import com.daniel.ege100.data.ProblemEntity
 import com.daniel.ege100.data.ProblemSubtypeEntity
 import com.daniel.ege100.data.ProblemTypeEntity
 import com.daniel.ege100.data.UserDataDatabase
@@ -56,6 +54,8 @@ import com.daniel.ege100.ui.theme.SystemRedTint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 private const val PAGE_SIZE = 50
@@ -67,10 +67,12 @@ private const val PAGE_SIZE = 50
  */
 enum class AttemptStatus { CORRECT, WRONG, NOT_ATTEMPTED }
 
+data class ProblemPreview(val id: Long, val text: String)
+
 data class ProblemListState(
     val type: ProblemTypeEntity? = null,
     val subtype: ProblemSubtypeEntity? = null,
-    val problems: List<ProblemEntity> = emptyList(),
+    val problems: List<ProblemPreview> = emptyList(),
     val total: Int = 0,
     val loading: Boolean = true,
     val canLoadMore: Boolean = false,
@@ -148,22 +150,29 @@ class ProblemListViewModel(app: Application) : AndroidViewModel(app) {
         return attemptDao.getLastAttempts(ids).associate { it.problemId to it.isCorrect }
     }
 
-    private suspend fun fetchPage(offset: Int): List<ProblemEntity> {
+    private suspend fun fetchPage(offset: Int): List<ProblemPreview> {
         val sid = subtypeId
-        return if (sid != null) {
+        val rows = if (sid != null) {
             dao.getProblemsBySubtype(sid, PAGE_SIZE, offset)
         } else {
             dao.getProblemsByType(typeId, PAGE_SIZE, offset)
+        }
+        return withContext(Dispatchers.Default) {
+            rows.map { ProblemPreview(it.id, preview(it.html)) }
         }
     }
 }
 
 private val TAG_REGEX = Regex("<[^>]*>")
-private val WS_REGEX = Regex("\\s+")
+private val WS_REGEX = Regex("[\\s\\p{Zs}]+")
 
-private fun preview(html: String, limit: Int = 120): String {
+internal fun preview(html: String, limit: Int = 120): String {
     val cleaned = html.replace(TAG_REGEX, " ").replace("&nbsp;", " ").replace(WS_REGEX, " ").trim()
-    return if (cleaned.length <= limit) cleaned else cleaned.take(limit).trimEnd() + "…"
+    // Many Russian exercises have the same 120-character instruction.
+    val body = if (cleaned.startsWith("Укажите варианты ответов")) {
+        cleaned.substringAfter("Запишите номера ответов. ").ifBlank { cleaned }
+    } else cleaned
+    return if (body.length <= limit) body else body.take(limit).trimEnd() + "…"
 }
 
 @Composable
@@ -269,7 +278,7 @@ fun ProblemListScreen(
  */
 @Composable
 private fun ProblemPreviewCard(
-    problem: ProblemEntity,
+    problem: ProblemPreview,
     status: AttemptStatus,
     onClick: () -> Unit,
 ) {
@@ -324,7 +333,7 @@ private fun ProblemPreviewCard(
             }
             Spacer(Modifier.width(12.dp))
             Text(
-                text = preview(problem.statementHtml),
+                text = problem.text,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Normal,
                 color = Label,

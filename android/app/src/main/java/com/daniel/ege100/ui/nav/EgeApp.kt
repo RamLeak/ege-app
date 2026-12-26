@@ -208,7 +208,7 @@ fun EgeApp() {
     ) {
         NavHost(
             navController = navController,
-            startDestination = CatalogRoute,
+            startDestination = HomeStubRoute,
             // Phase 4 Stage P4-C3 part В1 (Convention #62) — global
             // Modifier.edgeSwipeBack удалён. Каждый detail-screen теперь
             // оборачивается в SwipeBackContainer с visual animatable
@@ -240,6 +240,15 @@ fun EgeApp() {
                     },
                     onFipiVariants = { navController.navigate(FipiVariantsRoute) },
                     onSrsReview = { navController.navigate(SrsReviewRoute) },
+                    onQuiz = { navController.navigate(RussianQuizRoute(it)) },
+                    onRussian = { navController.navigate(TypesRoute(it)) },
+                )
+            }
+            composable<RussianQuizRoute> { entry ->
+                com.daniel.ege100.ui.quiz.QuizScreen(
+                    type = entry.toRoute<RussianQuizRoute>().type,
+                    padding = PaddingValues(),
+                    exit = { navController.popBackStack() },
                 )
             }
             composable<SrsReviewRoute> {
@@ -326,6 +335,8 @@ fun EgeApp() {
 
             composable<CatalogRoute> {
                 CatalogScreen(
+                    onQuiz = { navController.navigate(RussianQuizRoute(4)) },
+                    onReview = { navController.navigate(SrsReviewRoute) },
                     contentPadding = padding,
                     onSubjectClick = { id -> navController.navigate(TypesRoute(id)) },
                 )
@@ -699,7 +710,7 @@ fun EgeApp() {
         }
 
         // Phase 4 Stage P4-D6 (Convention #89) — Liquid Glass bottom nav поверх NavHost.
-        LiquidGlassBottomNav(
+        if (currentDest?.hasRoute<RussianQuizRoute>() != true) LiquidGlassBottomNav(
             items = tabs,
             selectedKey = selectedKey,
             onTabClick = { tab ->

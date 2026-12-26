@@ -44,6 +44,20 @@ data class WordBlanksDict(
     val types: Map<String, WordBlanksType>,
 )
 
+// Supplement the extracted dictionary so both vowels occur in short root drills.
+// Keep the original JSON unchanged and use the same gaps for spaced review.
+internal val additionalRoots = listOf(
+    "забЕру", "собЕру", "выбЕрешь", "забИрать", "выбИрать",
+    "выдЕрет", "выдИрать", "застИлать", "выстЕлить",
+    "вырАщивать", "нарАщение",
+).map { marked ->
+    val i = marked.indexOfFirst { it.isUpperCase() }
+    val word = marked.lowercase()
+    val rule = if (word[i] == 'а') "Перед щ в корне -ращ- пишем а."
+        else "Выбирай и перед суффиксом -а-, в остальных случаях — е."
+    WordBlank(word.replaceRange(i, i + 1, ".."), word[i].toString(), word, rule)
+}
+
 object WordBlanksRepository {
     private const val ASSET_NAME = "word_blanks.json"
     private val json = Json { ignoreUnknownKeys = true }
@@ -65,7 +79,8 @@ object WordBlanksRepository {
 
     suspend fun loadType(context: Context, typeNumber: Int): WordBlanksType? {
         val dict = load(context)
-        return dict.types[typeNumber.toString()]
+        val type = dict.types[typeNumber.toString()] ?: return null
+        return if (typeNumber == 9) type.copy(words = type.words + additionalRoots) else type
     }
 }
 

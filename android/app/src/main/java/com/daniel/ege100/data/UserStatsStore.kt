@@ -52,6 +52,7 @@ data class UserStatsSnapshot(
      * «Тренажёров пройдено: N из 18».
      */
     val trainersCompleted: Set<String> = emptySet(),
+    val quizWords: Set<String> = emptySet(),
 )
 
 private val Context.userStatsStore by preferencesDataStore("user_stats")
@@ -75,6 +76,15 @@ object UserStatsStore {
     private val TRAINER_WORDS_LEARNED = intPreferencesKey("trainer_words_learned")
 
     // Phase 4 Stage P4-D (Convention #76).
+    private val QUIZ_WORDS = stringSetPreferencesKey("quiz_words")
+
+    suspend fun quizWords(context: Context): Set<String> =
+        context.userStatsStore.data.first()[QUIZ_WORDS].orEmpty()
+
+    suspend fun saveQuizWords(context: Context, keys: Set<String>) {
+        context.userStatsStore.edit { it[QUIZ_WORDS] = keys }
+    }
+
     private val TRAINERS_COMPLETED = stringSetPreferencesKey("trainers_completed")
 
     /**
@@ -273,6 +283,7 @@ object UserStatsStore {
             subtypeStats = subtypeStats.toMap(),
             trainerWordsLearned = trainerWords,
             trainersCompleted = completed,
+            quizWords = prefs[QUIZ_WORDS].orEmpty(),
         )
     }
 
@@ -295,6 +306,7 @@ object UserStatsStore {
             prefs[TRAINER_WORDS_LEARNED] = snapshot.trainerWordsLearned
             // Phase 4 Stage P4-D (Convention #76).
             prefs[TRAINERS_COMPLETED] = snapshot.trainersCompleted
+            prefs[QUIZ_WORDS] = snapshot.quizWords
         }
     }
 

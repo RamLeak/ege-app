@@ -56,6 +56,8 @@ private fun subjectTint(slug: String): Color = when (slug) {
 
 @Composable
 fun CatalogScreen(
+    onQuiz: () -> Unit,
+    onReview: () -> Unit,
     onSubjectClick: (Long) -> Unit,
     contentPadding: PaddingValues,
     vm: CatalogViewModel = viewModel(),
@@ -92,7 +94,25 @@ fun CatalogScreen(
                             modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 6.dp),
                         )
                     }
-                    items(list, key = { it.id }) { subj ->
+                    item {
+                        AppleListRow(
+                            title = "Собрать квиз",
+                            subtitle = "Ударения, корни и словарные слова",
+                            leadingEmoji = "А́",
+                            leadingTint = subjectTint("rus"),
+                            onClick = onQuiz,
+                        )
+                    }
+                    item {
+                        AppleListRow(
+                            title = "Повторение",
+                            subtitle = "Карточки по моим ошибкам",
+                            leadingEmoji = "↻",
+                            leadingTint = subjectTint("mathb"),
+                            onClick = onReview,
+                        )
+                    }
+                    items(list.sortedByDescending { it.slug == "rus" }, key = { it.id }) { subj ->
                         AppleListRow(
                             title = subj.title,
                             subtitle = "${subj.typeCount} типов · ${subj.problemCount} задач",

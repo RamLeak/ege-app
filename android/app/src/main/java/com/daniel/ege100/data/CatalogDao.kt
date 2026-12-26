@@ -3,8 +3,13 @@ package com.daniel.ege100.data
 import androidx.room.Dao
 import androidx.room.Query
 
+data class ProblemStatement(val id: Long, val html: String)
+
 @Dao
 interface CatalogDao {
+
+    @Query("SELECT id FROM subjects WHERE slug = :slug LIMIT 1")
+    suspend fun subjectId(slug: String): Long?
 
     @Query("SELECT COUNT(*) FROM problems")
     suspend fun countProblems(): Int
@@ -64,26 +69,26 @@ interface CatalogDao {
      */
     @Query(
         """
-        SELECT * FROM problems
+        SELECT id, statement_html AS html FROM problems
         WHERE subtype_id = :subtypeId
         ORDER BY id
         LIMIT :limit OFFSET :offset
         """
     )
-    suspend fun getProblemsBySubtype(subtypeId: Long, limit: Int, offset: Int): List<ProblemEntity>
+    suspend fun getProblemsBySubtype(subtypeId: Long, limit: Int, offset: Int): List<ProblemStatement>
 
     /**
      * Список ВСЕХ задач типа (используется когда пользователь тапает «🎯 Все задачи типа»).
      */
     @Query(
         """
-        SELECT * FROM problems
+        SELECT id, statement_html AS html FROM problems
         WHERE type_id = :typeId
         ORDER BY id
         LIMIT :limit OFFSET :offset
         """
     )
-    suspend fun getProblemsByType(typeId: Long, limit: Int, offset: Int): List<ProblemEntity>
+    suspend fun getProblemsByType(typeId: Long, limit: Int, offset: Int): List<ProblemStatement>
 
     @Query("SELECT * FROM problems WHERE id = :problemId")
     suspend fun getProblem(problemId: Long): ProblemEntity?

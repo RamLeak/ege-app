@@ -196,3 +196,7 @@ object GeometryTrainerRoute
  */
 @Serializable
 object SrsReviewRoute
+
+/** 0 opens the daily round, 4 and 9 preselect the corresponding topics. */
+@Serializable
+data class RussianQuizRoute(val type: Int)

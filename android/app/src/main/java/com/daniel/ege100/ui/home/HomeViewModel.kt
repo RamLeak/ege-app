@@ -105,12 +105,15 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val guards: GuardsState,
     )
 
+    suspend fun russianSubjectId(): Long? =
+        dao.subjectId("rus")
+
     fun dismissEightWeekGuard() {
         viewModelScope.launch { SafetyGuardsStore.dismissEightWeek(getApplication()) }
     }
 
     /**
-     * Зовётся из HomeScreen.LaunchedEffect(Unit) — при первом show и при возвратах.
+     * Загрузка прогноза при открытии подробной статистики.
      *
      * Phase 5 perf fix P3 (tag `phase-5-fix-2-stats-perf`) — batch read
      * SubtypeStats: один `UserStatsStore.getAllSubtypeStats()` для обоих

@@ -15,6 +15,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.daniel.ege100.ui.common.AppleListRow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.daniel.ege100.ui.theme.Bg
 import com.daniel.ege100.ui.theme.LabelSecondary
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
@@ -37,6 +42,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun HomeScreen(
     contentPadding: PaddingValues,
+    onQuiz: (Int) -> Unit,
+    onRussian: (Long) -> Unit,
     onProfileClick: () -> Unit,
     onSubtypeClick: (subtypeId: Long, typeId: Long) -> Unit,
     onQuickTrainerStart: (problemIds: List<Long>) -> Unit,
@@ -48,12 +55,8 @@ fun HomeScreen(
     vm: HomeViewModel = viewModel(),
 ) {
     val st by vm.state.collectAsState()
-    // Phase 4 Stage P4-D2 hotfix — defensive try/catch на refresh.
-    LaunchedEffect(Unit) {
-        try { vm.refresh() } catch (e: Throwable) {
-            android.util.Log.e("HomeScreen", "vm.refresh crashed", e)
-        }
-    }
+    var details by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(details) { if (details) vm.refresh() }
     val scope = rememberCoroutineScope()
 
     Scaffold(containerColor = Bg) { inner ->
@@ -72,9 +75,7 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item("header") {
-                    // Phase 3: добавим status-bar padding на самом контенте
-                    // (а не через LargeTitleBar, поскольку шапка тут другая).
-                    Spacer(Modifier.height(48.dp))
+                    Spacer(Modifier.height(4.dp))
                     HomeHeader(
                         name = st.profile.name,
                         streak = st.streak.currentStreak,
@@ -82,14 +83,24 @@ fun HomeScreen(
                         onAvatarClick = onProfileClick,
                     )
                 }
-                // Phase 3 Stage FINAL part В — Safety Rule #5 карточка сразу
-                // под шапкой если за прошлую неделю было меньше 50 задач.
+                item("russian") {
+                    RussianDashboard(onQuiz, onSrsReview) {
+                        scope.launch(Dispatchers.Main.immediate) { vm.russianSubjectId()?.let(onRussian) }
+                    }
+                }
+                item("mock_rus") {
+                    AppleListRow("Пробный ЕГЭ", subtitle = "Русский язык", onClick = onStartMockRus)
+                }
+                item("more") {
+                    AppleListRow("Прогноз и статистика", subtitle = "Оба предмета, пробники и варианты ФИПИ",
+                        trailing = if (details) "−" else "+", onClick = { details = !details })
+                }
                 if (st.guards.weeklyGuardActive) {
                     item("weekly_guard") {
                         WeeklyGuardCard(weekTotal = st.guards.weeklyAttemptsLastWeek)
                     }
                 }
-                if (st.loading) {
+                if (details && st.loading) {
                     item("loading") {
                         Text(
                             text = "Загрузка…",
@@ -97,7 +108,7 @@ fun HomeScreen(
                             modifier = Modifier.padding(vertical = 32.dp),
                         )
                     }
-                } else {
+                } else if (details) {
                     val totalAttempts = (st.mathResult?.rawScore ?: 0) +
                         (st.rusResult?.rawScore ?: 0) +
                         st.stats.sumOf { it.attempts }
