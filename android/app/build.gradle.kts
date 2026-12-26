@@ -123,3 +123,25 @@ dependencies {
     // без эмулятора). Гонится через `./gradlew test`.
     testImplementation(libs.junit)
 }
+
+// Fresh clones contain compressed data. Preserve existing locally generated corpora.
+val restoreCorpus by tasks.registering(Exec::class) {
+    val repo = rootProject.projectDir.parentFile
+    workingDir(repo)
+    val python = providers.environmentVariable("PYTHON").orElse(
+        if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+    )
+    commandLine(python.get(), "parser/restore_assets.py")
+    onlyIf {
+        val marker = repo.resolve("parser/.restored.sha256")
+        !marker.isFile || marker.readText() != repo.resolve("corpus/SHA256SUMS").readText() ||
+            !repo.resolve("android/app/src/main/assets/corpus.db").isFile ||
+            !repo.resolve("android/app/src/main/assets/problem_letter_gaps.json").isFile ||
+            !repo.resolve("parser/assets/_formulas").isDirectory ||
+            !repo.resolve("parser/corpus.db").isFile
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(restoreCorpus)
+}

@@ -14,6 +14,7 @@ parser/state.json
 parser/state_*.json
 parser/*.jsonl
 parser/corpus.db
+parser/.restored.sha256
 parser/coverage_report.md
 parser/view_corpus.html
 parser/kim-fipi/
@@ -47,13 +48,13 @@ parser/data/grammar_errors_draft.json
 *.keystore
 
 # corpus.db в android/app/src/main/assets — это копия parser/corpus.db (192 MB).
-# В git хранится только в parser/; на стороне Android — скопировать локально
-# перед сборкой (см. README/CLAUDE.md).
+# Сжатая копия хранится в corpus/corpus.db.xz. Распаковка: python parser/restore_assets.py
 android/app/src/main/assets/corpus.db
 # accent_words.json — исходник в корне проекта; копия в assets/ gitignored.
 android/app/src/main/assets/accent_words.json
 # word_blanks.json — исходник в parser/word_blanks.json; копия в assets/ gitignored.
 android/app/src/main/assets/word_blanks.json
+android/app/src/main/assets/problem_letter_gaps.json
 # rules.json — исходник в parser/rules.json (генерится generate_rules.py); копия в assets/ gitignored.
 android/app/src/main/assets/rules.json
 # quotes.json — исходник в parser/quotes.json (генерится generate_quotes.py); копия в assets/ gitignored.
