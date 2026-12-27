@@ -94,6 +94,9 @@ interface SrsCardDao {
     @Query("SELECT * FROM srs_cards WHERE word = :word AND kind = :kind AND subtype = :subtype LIMIT 1")
     suspend fun findByKey(word: String, kind: String, subtype: String): SrsCardEntity?
 
+    @Query("UPDATE srs_cards SET next_review_at = MIN(next_review_at, :now) WHERE id = :id")
+    suspend fun makeDue(id: Long, now: Long)
+
     /**
      * Карточки, у которых пришло время повторить.
      *

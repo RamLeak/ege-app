@@ -234,8 +234,8 @@ private fun MockExamCard(plan: MockExamPlan, results: PlanResults, onClick: () -
                 )
                 if (results.hasAny) {
                     Spacer(Modifier.height(4.dp))
-                    val mathPart = results.math?.let { "📐 ${it.score}" } ?: "📐 —"
-                    val rusPart = results.rus?.let { "✍️ ${it.score}" } ?: "✍️ —"
+                    val mathPart = results.math?.let { "📐 ${it.scoreLabel}" } ?: "📐 —"
+                    val rusPart = results.rus?.let { "✍️ ${it.primaryScore?.let { score -> "$score/${it.primaryMax}" } ?: it.score}" } ?: "✍️ —"
                     val color = if (results.hasBoth) SystemGreen else SystemOrange
                     Text(
                         text = "$mathPart · $rusPart",

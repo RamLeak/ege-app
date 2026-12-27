@@ -145,7 +145,7 @@ class PleonasmTrainerViewModel(app: Application) : AndroidViewModel(app) {
                         isCorrect = isRight,
                         durationMs = 0,
                         timestamp = System.currentTimeMillis(),
-                        source = "pleonasm_trainer",
+                        source = "rus_quiz:6:${current.extra_word.lowercase()}",
                     ),
                 )
             }

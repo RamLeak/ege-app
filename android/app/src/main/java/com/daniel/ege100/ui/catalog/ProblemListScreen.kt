@@ -166,7 +166,7 @@ fun ProblemListScreen(
     typeId: Long,
     subtypeId: Long?,
     onBack: () -> Unit,
-    onProblemClick: (Long) -> Unit,
+    onProblemClick: (Long, Boolean) -> Unit,
     contentPadding: PaddingValues,
     vm: ProblemListViewModel = viewModel(),
 ) {
@@ -229,7 +229,7 @@ fun ProblemListScreen(
                         ProblemPreviewCard(
                             problem = p,
                             status = status,
-                            onClick = { onProblemClick(p.id) },
+                            onClick = { onProblemClick(p.id, st.unsolvedOnly) },
                         )
                     }
                     if (st.canLoadMore) {

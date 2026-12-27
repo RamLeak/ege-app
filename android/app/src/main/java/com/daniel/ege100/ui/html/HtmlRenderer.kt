@@ -297,6 +297,12 @@ private fun applyLuminanceInversion(src: Bitmap): Bitmap {
     return out
 }
 
+private data class RenderKey(val path: String, val heightPx: Int, val invertColors: Boolean)
+
+private val renderedImages = object : android.util.LruCache<RenderKey, RenderedImage>(12 * 1024 * 1024) {
+    override fun sizeOf(key: RenderKey, value: RenderedImage): Int = value.bitmap.allocationByteCount
+}
+
 private suspend fun loadImageFromAsset(
     context: Context,
     assetPath: String,
@@ -304,9 +310,11 @@ private suspend fun loadImageFromAsset(
     invertColors: Boolean,
 ): RenderedImage? = withContext(Dispatchers.IO) {
     val cleaned = assetPath.trim().removePrefix("./").removePrefix("/")
+    val key = RenderKey(cleaned, targetHeightPx, invertColors)
+    renderedImages.get(key)?.let { return@withContext it }
     val isSvg = cleaned.endsWith(".svg", ignoreCase = true)
     try {
-        if (isSvg) {
+        val image = if (isSvg) {
             context.assets.open(cleaned).use { stream ->
                 val svg = SVG.getFromInputStream(stream)
                 val docW = if (svg.documentWidth > 0f) svg.documentWidth else 100f
@@ -334,7 +342,9 @@ private suspend fun loadImageFromAsset(
                 RenderedImage(bmp, widthPx, targetHeightPx.toFloat(), srcW / srcH)
             }
         }
-    } catch (e: Throwable) {
+        renderedImages.put(key, image)
+        image
+    } catch (e: Exception) {
         Log.e(TAG, "loadImageFromAsset failed: $cleaned", e)
         null
     }
@@ -348,6 +358,8 @@ private suspend fun loadImageFromAsset(
 private data class SvgSize(val width: Float, val height: Float) {
     val aspect: Float get() = if (height > 0f) width / height else 1f
 }
+
+private val svgSizes = android.util.LruCache<String, SvgSize>(512)
 
 private val VIEWBOX_REGEX = Regex("viewBox\\s*=\\s*['\"]\\s*[\\-\\d.]+\\s+[\\-\\d.]+\\s+([\\d.]+)\\s+([\\d.]+)")
 private val WIDTH_HEIGHT_REGEX = Regex("width\\s*=\\s*['\"]([\\d.]+)[^'\"]*['\"][^>]*height\\s*=\\s*['\"]([\\d.]+)")
@@ -364,6 +376,7 @@ private suspend fun readSvgSize(context: Context, assetPath: String): SvgSize? =
     withContext(Dispatchers.IO) {
         val cleaned = assetPath.trim().removePrefix("./").removePrefix("/")
         if (!cleaned.endsWith(".svg", ignoreCase = true)) return@withContext null
+        svgSizes.get(cleaned)?.let { return@withContext it }
         try {
             context.assets.open(cleaned).use { stream ->
                 val buf = ByteArray(1024)
@@ -373,12 +386,20 @@ private suspend fun readSvgSize(context: Context, assetPath: String): SvgSize? =
                 VIEWBOX_REGEX.find(head)?.let {
                     val w = it.groupValues[1].toFloatOrNull()
                     val h = it.groupValues[2].toFloatOrNull()
-                    if (w != null && h != null && w > 0f && h > 0f) return@withContext SvgSize(w, h)
+                    if (w != null && h != null && w > 0f && h > 0f) {
+                        val size = SvgSize(w, h)
+                        svgSizes.put(cleaned, size)
+                        return@withContext size
+                    }
                 }
                 WIDTH_HEIGHT_REGEX.find(head)?.let {
                     val w = it.groupValues[1].toFloatOrNull()
                     val h = it.groupValues[2].toFloatOrNull()
-                    if (w != null && h != null && w > 0f && h > 0f) return@withContext SvgSize(w, h)
+                    if (w != null && h != null && w > 0f && h > 0f) {
+                        val size = SvgSize(w, h)
+                        svgSizes.put(cleaned, size)
+                        return@withContext size
+                    }
                 }
                 null
             }

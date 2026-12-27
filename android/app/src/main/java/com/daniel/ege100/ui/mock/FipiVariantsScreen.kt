@@ -187,7 +187,7 @@ private fun VariantCard(variant: FipiVariant, result: MockExamResultEntity?, onC
                 if (result != null) {
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Балл: ${result.score} · ${result.correct}/${result.total}",
+                        text = "${result.scoreLabel} · ${result.correct}/${result.total} верно",
                         fontSize = 12.sp,
                         color = SystemGreen,
                         fontWeight = FontWeight.SemiBold,

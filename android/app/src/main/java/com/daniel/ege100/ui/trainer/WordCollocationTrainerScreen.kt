@@ -259,7 +259,7 @@ class WordCollocationTrainerViewModel(app: Application) : AndroidViewModel(app) 
                         isCorrect = isCorrect,
                         durationMs = 0,
                         timestamp = System.currentTimeMillis(),
-                        source = "collocation_trainer",
+                        source = "rus_quiz:7:${current.wrong_word_in_phrase.lowercase()}",
                     ),
                 )
             }

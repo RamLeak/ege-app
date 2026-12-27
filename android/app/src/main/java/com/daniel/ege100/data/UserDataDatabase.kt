@@ -141,7 +141,7 @@ data class AttemptLogRecord(
         AiResponseCacheEntity::class,
         SrsCardEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class UserDataDatabase : RoomDatabase() {
@@ -312,6 +312,13 @@ abstract class UserDataDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE mock_exam_results ADD COLUMN primary_score INTEGER")
+                db.execSQL("ALTER TABLE mock_exam_results ADD COLUMN primary_max INTEGER")
+            }
+        }
+
         fun get(context: Context): UserDataDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -319,7 +326,7 @@ abstract class UserDataDatabase : RoomDatabase() {
                     UserDataDatabase::class.java,
                     "user_data.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

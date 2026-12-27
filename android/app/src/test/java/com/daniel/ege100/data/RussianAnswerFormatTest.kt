@@ -26,7 +26,10 @@ class RussianAnswerFormatTest {
 
     @Test
     fun matchingRequiresCorrectOrderAndNumberedChoicesAllowPermutation() {
-        assertTrue(AnswerChecker.isCorrect("42", "24", "number"))
+        assertTrue(AnswerChecker.isCorrect("4, 2", "24", "number", numberedChoices = true))
+        assertFalse(AnswerChecker.isCorrect("4, 2, 2", "24", "number", numberedChoices = true))
+        assertFalse(AnswerChecker.isCorrect("31", "13", "number"))
+        assertTrue(AnswerChecker.isCorrect("-1.5", "-1,5", "number"))
         assertFalse(AnswerChecker.isCorrect("12345", "54321", "number", orderedDigits = true))
         assertTrue(AnswerChecker.isCorrect("54321", "54321", "number", orderedDigits = true))
     }
@@ -34,8 +37,28 @@ class RussianAnswerFormatTest {
     @Test
     fun paronymsOfferHighlightedWords() {
         val format = russianAnswerFormat(5, "<p>Замени неверный пароним</p>" +
-            "<p>1) Мы ОДЕЛИ пальто.</p><p>2) Мы ВЫБРАЛИ подарок.</p>")
-        assertEquals(listOf("ОДЕЛИ", "ВЫБРАЛИ"), format.words)
+            "<p>1) Мы ОДЕЛИ пальто.</p><p>2) Мы ВЫБРАЛИ подарок для МГУ.</p>")
+        assertEquals(listOf("ОДЕЛИ", "ВЫБРАЛИ", "МГУ"), format.words)
+    }
+
+    @Test
+    fun russianFirstPartUsesOfficialMatchingPoints() {
+        assertEquals(28, (1..26).sumOf(RussianExamScoring::maxPoints))
+        assertEquals(0, RussianExamScoring.maxPoints(27))
+        assertEquals(2, RussianExamScoring.points(8, "1 2 3 4 5", "12345", "number"))
+        assertEquals(1, RussianExamScoring.points(8, "19345", "12345", "number"))
+        assertEquals(1, RussianExamScoring.points(22, "21345", "12345", "number"))
+        assertEquals(0, RussianExamScoring.points(22, "23145", "12345", "number"))
+        assertEquals(0, RussianExamScoring.points(22, "1234", "12345", "number"))
+        assertEquals(0, RussianExamScoring.points(9, "", "24", "number"))
+        assertEquals(1, RussianExamScoring.points(9, "42", "24", "number"))
+    }
+
+    @Test
+    fun lettersDistinguishEmptyAnswersMistakesAndUnansweredGaps() {
+        val task = LetterTask(6268, 9, "", "supported", answers = mapOf("a" to "о", "b" to "", "c" to "нн", "d" to "и"))
+        val result = task.review(mapOf("a" to "а", "b" to "∅", "c" to "нн", "unrelated" to "н"))
+        assertEquals(LetterReview(2, setOf("a"), 1), result)
     }
 
     @Test

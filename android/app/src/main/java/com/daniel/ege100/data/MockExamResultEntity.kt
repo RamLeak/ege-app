@@ -42,7 +42,21 @@ data class MockExamResultEntity(
     @ColumnInfo(name = "total") val total: Int,
     @ColumnInfo(name = "score") val score: Int,
     @ColumnInfo(name = "duration_ms") val durationMs: Long,
-)
+    @ColumnInfo(name = "primary_score") val primaryScore: Int? = null,
+    @ColumnInfo(name = "primary_max") val primaryMax: Int? = null,
+) {
+    val scoreLabel: String
+        get() = when {
+            primaryScore != null && primaryMax != null -> "$primaryScore/$primaryMax перв."
+            subject == "rus" -> "$score/100 · прежний прогноз"
+            else -> "$score/100"
+        }
+
+    val scoreFraction: Float
+        get() = if (primaryScore != null && primaryMax != null && primaryMax > 0) {
+            primaryScore.toFloat() / primaryMax
+        } else score / 100f
+}
 
 /**
  * Все поля с default-значениями — для backward-compat при импорте бэкапов
@@ -62,6 +76,8 @@ data class MockExamResultRecord(
     val total: Int = 0,
     val score: Int = 0,
     val durationMs: Long = 0L,
+    val primaryScore: Int? = null,
+    val primaryMax: Int? = null,
 ) {
     fun toEntity() = MockExamResultEntity(
         planIndex = planIndex,
@@ -73,6 +89,8 @@ data class MockExamResultRecord(
         total = total,
         score = score,
         durationMs = durationMs,
+        primaryScore = primaryScore,
+        primaryMax = primaryMax,
     )
     companion object {
         fun fromEntity(e: MockExamResultEntity) = MockExamResultRecord(
@@ -85,6 +103,8 @@ data class MockExamResultRecord(
             total = e.total,
             score = e.score,
             durationMs = e.durationMs,
+            primaryScore = e.primaryScore,
+            primaryMax = e.primaryMax,
         )
     }
 }
@@ -123,6 +143,13 @@ interface MockExamResultDao {
 
     @Query("SELECT COUNT(DISTINCT plan_index) FROM mock_exam_results WHERE plan_index >= 0")
     fun observeCompletedCount(): Flow<Int>
+
+    @Query("""
+        SELECT primary_score FROM mock_exam_results
+        WHERE subject = 'rus' AND primary_max = :max AND primary_score BETWEEN 0 AND :max
+        ORDER BY completed_date DESC LIMIT 3
+    """)
+    suspend fun getRecentRussianScores(max: Int): List<Int>
 
     @Query("DELETE FROM mock_exam_results")
     suspend fun deleteAll()

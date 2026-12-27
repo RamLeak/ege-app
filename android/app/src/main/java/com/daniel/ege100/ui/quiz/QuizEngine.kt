@@ -64,14 +64,29 @@ internal val quizTitles = linkedMapOf(
     9 to "Корни", 10 to "Приставки", 11 to "Суффиксы", 12 to "Глаголы и причастия",
 )
 
-internal data class DailyPlan(val done: Int = 0, val stressTarget: Int = 6, val goal: Int = DAILY_GOAL, val extraType: Int? = null) {
+internal data class DailyPlan(
+    val done: Int = 0, val stressTarget: Int = 6, val goal: Int = DAILY_GOAL, val extraType: Int? = null,
+    val reviewed: Int = 0,
+) {
     val remaining get() = (goal - done).coerceAtLeast(0)
 }
+
+private val QuizHistory.quizKey: String?
+    get() = source.removePrefix("retry:").takeIf { it.startsWith("rus_quiz:") }
+
+private val QuizHistory.questionKey: String?
+    get() = quizKey ?: problemId?.let { "problem:$it" }
+
+private fun uniquePracticeToday(history: List<QuizHistory>, midnight: Long): List<QuizHistory> =
+    history.filter { it.time >= midnight && !it.source.startsWith("retry:") && it.questionKey != null }
+        .distinctBy { it.questionKey }
 
 internal fun plan(history: List<QuizHistory>, midnight: Long, goal: Int = DAILY_GOAL, extraTypes: Boolean = false): DailyPlan {
     // Fix today's proportions using previous days only. Two virtual attempts smooth small samples.
     fun errorRate(type: Int): Double {
         val past = history.filter { it.type == type && it.time < midnight }
+            .sortedByDescending { it.time }
+            .distinctBy { it.questionKey ?: it.time }
         return (past.count { !it.correct } + 1.0) / (past.size + 2.0)
     }
     val delta = errorRate(4) - errorRate(9)
@@ -85,8 +100,10 @@ internal fun plan(history: List<QuizHistory>, midnight: Long, goal: Int = DAILY_
     }.groupBy { it.type }.keys.maxByOrNull { errorRate(it) } else null
     val extraType = extra?.takeIf { errorRate(it) >= 0.60 }
     val selected = if (extraType == null) setOf(4, 9) else setOf(4, 9, extraType)
-    return DailyPlan(history.count { it.time >= midnight && it.type in selected },
-        (stress * goal / DAILY_GOAL).coerceIn(1, goal - 1), goal, extraType)
+    val done = uniquePracticeToday(history, midnight).count { it.type in selected }
+    val reviewed = history.filter { it.time >= midnight && it.source.startsWith("retry:") && it.correct }
+        .mapNotNull { it.quizKey }.distinct().size
+    return DailyPlan(done, (stress * goal / DAILY_GOAL).coerceIn(1, goal - 1), goal, extraType, reviewed)
 }
 
 internal fun dailyWords(
@@ -95,10 +112,12 @@ internal fun dailyWords(
     goal: Int = DAILY_GOAL, extraTypes: Boolean = false,
 ): List<QuizWord> {
     val target = plan(history, midnight, goal, extraTypes)
-    val today = history.filter { it.time >= midnight }
-    val latest = history.groupBy { it.source }.mapValues { (_, attempts) -> attempts.maxBy { it.time } }
+    val today = uniquePracticeToday(history, midnight)
+    val latest = history.filter { it.quizKey != null }
+        .groupBy { it.quizKey }.mapValues { (_, attempts) -> attempts.maxBy { it.time } }
+    val practicedToday = today.mapNotNull { it.quizKey }.toSet()
     val selected = setOf(4, 9, target.extraType)
-    val pool = bank.filter { it.type in selected && (latest[it.key]?.time ?: Long.MIN_VALUE) < midnight }
+    val pool = bank.filter { it.type in selected && it.key !in practicedToday }
     fun priority(q: QuizWord): Int = when (latest[q.key]?.correct) {
         false -> 0
         null -> if (q.key in mistakes) 0 else 1

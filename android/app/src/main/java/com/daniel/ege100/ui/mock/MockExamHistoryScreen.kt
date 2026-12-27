@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.daniel.ege100.data.RussianExamScoring
 import com.daniel.ege100.data.MockExamResultEntity
 import com.daniel.ege100.data.UserDataDatabase
 import com.daniel.ege100.data.UserProfileStore
@@ -116,7 +117,7 @@ fun MockExamHistoryScreen(
         topBar = {
             LargeTitleBar(
                 title = "История пробников",
-                subtitle = "Тренд балла и все прохождения",
+                subtitle = "Динамика результатов и все прохождения",
                 onBack = onBack,
             )
         },
@@ -140,11 +141,11 @@ fun MockExamHistoryScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    item("trend_title") { SectionLabel("📈 Тренд балла") }
+                    item("trend_title") { SectionLabel("📈 Динамика результатов") }
                     item("trend") {
                         TrendCard(
                             math = st.mathResults,
-                            rus = st.rusResults,
+                            rus = st.rusResults.filter { it.primaryMax == RussianExamScoring.partOneMax },
                             target = st.targetScore,
                         )
                     }
@@ -201,7 +202,7 @@ private fun TrendCard(math: List<MockExamResultEntity>, rus: List<MockExamResult
 
                 // Target line (пунктирная).
                 val targetY = padding + chartH * (1f - target / 100f)
-                drawLine(
+                if (math.isNotEmpty()) drawLine(
                     color = targetColor,
                     start = Offset(padding, targetY),
                     end = Offset(size.width - padding, targetY),
@@ -215,10 +216,10 @@ private fun TrendCard(math: List<MockExamResultEntity>, rus: List<MockExamResult
                 drawTrendLine(rus, rusColor, padding, chartW, chartH)
             }
             Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                LegendItem(color = mathColor, label = "Математика (${math.size})")
-                LegendItem(color = rusColor, label = "Русский (${rus.size})")
-                LegendItem(color = targetColor, label = "Цель $target")
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (math.isNotEmpty()) LegendItem(color = mathColor, label = "Математика · балл из 100")
+                if (rus.isNotEmpty()) LegendItem(color = rusColor, label = "Русский · % баллов за первую часть")
+                if (math.isNotEmpty()) LegendItem(color = targetColor, label = "Цель по математике $target")
             }
         }
     }
@@ -237,7 +238,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTrendLine(
         padding + chartW * i / (n - 1).toFloat()
     }
     val ys = results.map { r ->
-        padding + chartH * (1f - r.score.coerceIn(0, 100) / 100f)
+        padding + chartH * (1f - r.scoreFraction.coerceIn(0f, 1f))
     }
     // Line segments.
     if (n >= 2) {
@@ -307,7 +308,7 @@ private fun ResultCard(result: MockExamResultEntity) {
                     .background(color.copy(alpha = 0.15f)),
             ) {
                 Text(
-                    text = "${result.score}",
+                    text = "${result.primaryScore ?: result.score}",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = color,
@@ -328,7 +329,7 @@ private fun ResultCard(result: MockExamResultEntity) {
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${result.correct} из ${result.total} · ${(acc * 100).toInt()}% · балл ${result.score}/100",
+                    text = "${result.correct} из ${result.total} верно · ${result.scoreLabel}",
                     fontSize = 12.sp,
                     color = LabelSecondary,
                 )

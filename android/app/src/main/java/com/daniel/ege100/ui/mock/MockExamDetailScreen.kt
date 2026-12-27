@@ -235,8 +235,7 @@ private fun ResultSubject(label: String, result: MockExamResultEntity) {
     Column {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(label, fontSize = 15.sp, color = Label, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Text("${result.score}", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = SystemGreen)
-            Text(" /100", fontSize = 12.sp, color = LabelSecondary, modifier = Modifier.padding(bottom = 3.dp))
+            Text(result.scoreLabel, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = SystemGreen)
         }
         Spacer(Modifier.height(6.dp))
         AppleProgressBar(progress = acc)

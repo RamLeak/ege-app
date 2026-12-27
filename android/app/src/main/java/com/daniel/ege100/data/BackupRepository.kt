@@ -59,6 +59,7 @@ data class BackupSnapshot(
     // парсятся OK благодаря default-значениям + ignoreUnknownKeys.
     val srsStreak: com.daniel.ege100.srs.SrsStreakState = com.daniel.ege100.srs.SrsStreakState(),
     val srsCards: List<com.daniel.ege100.srs.SrsCardRecord> = emptyList(),
+    val problemDrafts: Map<Long, ProblemDraft> = emptyMap(),
 ) {
     companion object {
         // Phase 5 Stage E5 — v1.9. Добавлены поля srsStreak + srsCards.
@@ -118,6 +119,7 @@ object BackupRepository {
                 aiSettings = aiSettings,
                 srsStreak = srsStreak,
                 srsCards = srsCards,
+                problemDrafts = ProblemDraftStore.snapshot(context),
             )
             json.encodeToString(BackupSnapshot.serializer(), snapshot)
         }
@@ -141,6 +143,7 @@ object BackupRepository {
             importLock.withLock {
                 try {
                     val mergedAttempts = mergeDatabaseProgress(context, snapshot)
+                    ProblemDraftStore.merge(context, snapshot.problemDrafts)
                     if (UserProfileStore.snapshot(context) == UserProfile()) {
                         UserProfileStore.restore(context, snapshot.profile)
                     }
@@ -230,6 +233,7 @@ object BackupRepository {
         AccentErrorsStore.clearAll(context)
         WordBlankErrorsStore.clearAll(context)
         UserStatsStore.clearAll(context)
+        ProblemDraftStore.clear(context)
         StreakStore.clearAll(context)
         SafetyGuardsStore.clearAll(context)
         val userDb = UserDataDatabase.get(context)

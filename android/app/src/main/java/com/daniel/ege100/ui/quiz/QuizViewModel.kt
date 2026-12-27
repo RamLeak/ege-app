@@ -93,7 +93,9 @@ private object QuizBank {
 }
 
 internal data class Mark(val question: QuizWord, val answer: String) {
-    val right get() = answer.trim().lowercase() in question.answerVariants.map { it.lowercase() }
+    val right get() = question.answerVariants.any { expected ->
+        expected.equals(answer.trim(), ignoreCase = question.type != 4)
+    }
 }
 
 internal class QuizViewModel(app: Application) : AndroidViewModel(app) {
@@ -139,6 +141,7 @@ internal class QuizViewModel(app: Application) : AndroidViewModel(app) {
     val current get() = round.getOrNull(marks.size - if (checked) 1 else 0)
     private var initialized = false
     private var started = 0L
+    private var retry = false
 
     fun initialize(daily: Boolean) {
         if (initialized) return
@@ -172,10 +175,11 @@ internal class QuizViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun start(questions: List<QuizWord>, control: Boolean) {
+    fun start(questions: List<QuizWord>, control: Boolean, repeatErrors: Boolean = false) {
         if (saving) return
         error = null
         exam = control
+        retry = repeatErrors
         checked = false
         marks = emptyList()
         round = questions
@@ -199,7 +203,7 @@ internal class QuizViewModel(app: Application) : AndroidViewModel(app) {
                 UserDataDatabase.get(ctx).attemptLogDao().insert(AttemptLogEntity(
                     problemId = null, subject = "rus", typeNumber = q.type, subtypeId = null,
                     isCorrect = mark.right, durationMs = elapsed, timestamp = System.currentTimeMillis(),
-                    source = q.key,
+                    source = if (retry) "retry:${q.key}" else q.key,
                 ))
                 marks = marks + mark
                 checked = !exam

@@ -5,7 +5,10 @@ import androidx.room.Insert
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
-data class QuizHistory(val source: String, val type: Int, val correct: Boolean, val time: Long)
+data class QuizHistory(
+    val source: String, val type: Int, val correct: Boolean, val time: Long,
+    val problemId: Long? = null,
+)
 
 /**
  * Phase 3 Stage C part А — DAO для журнала всех попыток.
@@ -28,7 +31,7 @@ interface AttemptLogDao {
     suspend fun insertAll(attempts: List<AttemptLogEntity>)
 
     @Query("""
-        SELECT source, type_number AS type, is_correct AS correct, timestamp AS time FROM attempt_log
+        SELECT source, type_number AS type, is_correct AS correct, timestamp AS time, problem_id AS problemId FROM attempt_log
         WHERE subject = 'rus' AND type_number IN (4, 5, 6, 7, 9, 10, 11, 12) AND timestamp >= :sinceMs
     """)
     suspend fun russianPracticeSince(sinceMs: Long): List<QuizHistory>

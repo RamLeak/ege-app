@@ -175,6 +175,10 @@ class SrsReviewViewModel(app: Application) : AndroidViewModel(app) {
         ctx: android.content.Context,
         card: SrsCardEntity,
     ): PracticeData? = when (card.kind) {
+        com.daniel.ege100.data.PROBLEM_LETTER_CARD ->
+            com.daniel.ege100.data.ProblemLetterGaps.cardPrompt(ctx, card.subtype)?.let {
+                PracticeData(answer = it.expected, prompt = "№${it.type} · ${it.masked}")
+            }
         "word_blank" -> {
             val typeNumber = card.subtype.removePrefix("t").toIntOrNull()
             if (typeNumber == null) null else {
@@ -629,6 +633,9 @@ private fun PracticeView(
                         onValueChange = onInputChange,
                         placeholder = "ответ",
                     )
+                    if (card.kind == com.daniel.ege100.data.PROBLEM_LETTER_CARD) {
+                        SecondaryButton("Без буквы", onClick = { onInputChange("∅") })
+                    }
                 }
             }
             if (verdict != null) {
@@ -725,7 +732,7 @@ private fun GradeButton(
 private fun KindBadge(kind: String) {
     val (label, color) = when (kind) {
         "accent" -> "Ударение" to SystemOrange
-        "word_blank" -> "Орфография" to SystemBlue
+        "word_blank", com.daniel.ege100.data.PROBLEM_LETTER_CARD -> "Орфография" to SystemBlue
         "paronym" -> "Пароним" to SystemGreen
         "pleonasm" -> "Плеоназм" to SystemRed
         else -> kind to LabelTertiary
@@ -747,7 +754,7 @@ private fun KindBadge(kind: String) {
 
 private fun questionFor(kind: String): String = when (kind) {
     "accent" -> "Где ударение?"
-    "word_blank" -> "Какая буква пропущена?"
+    "word_blank", com.daniel.ege100.data.PROBLEM_LETTER_CARD -> "Какие буквы пропущены?"
     "paronym" -> "Какой пароним правильный?"
     "pleonasm" -> "Какое слово лишнее?"
     else -> "Вспомни правило"

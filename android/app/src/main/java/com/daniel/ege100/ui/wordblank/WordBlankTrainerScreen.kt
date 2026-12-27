@@ -323,7 +323,7 @@ class WordBlankTrainerViewModel(app: Application) : AndroidViewModel(app) {
                     isCorrect = isRight,
                     durationMs = 0L,
                     timestamp = System.currentTimeMillis(),
-                    source = "wordblank_trainer",
+                    source = "rus_quiz:${cur.typeNumber}:${word.full}",
                 ),
             )
         }

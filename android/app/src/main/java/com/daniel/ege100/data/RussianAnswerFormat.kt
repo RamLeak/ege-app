@@ -15,13 +15,16 @@ private val inlineNumber = Regex("\\(([1-9])\\)")
 private val capitalWord = Regex("[А-ЯЁ]{2,}(?:-[А-ЯЁ]+)*")
 private val matchingLabel = Regex("^([АБВГДA])\\s*[.)]")
 
+private val interactiveTypes = setOf(2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)
+
 internal fun russianAnswerFormat(type: Int, html: String): RussianAnswerFormat {
+    if (type !in interactiveTypes) return RussianAnswerFormat()
     val document = Jsoup.parseBodyFragment(html)
     val paragraphs = document.select("p").map { it.text().trim() }.filter { it.isNotBlank() }
     val numbered = paragraphs.mapNotNull { numberedParagraph.find(it)?.groupValues?.get(1)?.single() }
     return when (type) {
         5, 7 -> RussianAnswerFormat(words = paragraphs.drop(1)
-            .mapNotNull { capitalWord.findAll(it).map { m -> m.value }.singleOrNull() }
+            .flatMap { capitalWord.findAll(it).map { match -> match.value }.toList() }
             .distinct().takeIf { it.size >= 2 }.orEmpty())
         8, 22 -> {
             val groups = document.select(".col_content")
@@ -79,3 +82,8 @@ internal suspend fun answerControls(
     }
     return format
 }
+
+
+internal fun isRussianNumberSet(type: Int?, expected: String?): Boolean =
+    type != null && (type in 2..4 || type in 9..21 || type in setOf(23, 24, 26)) &&
+        !expected.isNullOrBlank() && expected.all { it in "0123456789 |;." }

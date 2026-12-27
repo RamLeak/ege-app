@@ -72,6 +72,19 @@ object SrsRepository {
         }
     }
 
+    internal suspend fun addProblemLetterMistakes(
+        context: Context, task: com.daniel.ege100.data.LetterTask, ids: Set<String>,
+    ) {
+        if (ids.isEmpty()) return
+        val dao = UserDataDatabase.get(context).srsCardDao()
+        val now = System.currentTimeMillis()
+        for (gap in task.gaps.filter { it.id in ids }) {
+            val cardId = addCardOnMistake(context, gap.word, com.daniel.ege100.data.PROBLEM_LETTER_CARD,
+                "${task.problemId}:${gap.id}", now)
+            if (cardId != null) dao.makeDue(cardId, now)
+        }
+    }
+
     /**
      * Карточки, которые надо повторить сегодня (next_review_at <= now).
      *
@@ -142,6 +155,13 @@ object SrsRepository {
         context: Context,
         card: SrsCardEntity,
     ): CardTexts {
+        if (card.kind == com.daniel.ege100.data.PROBLEM_LETTER_CARD) {
+            val gap = com.daniel.ege100.data.ProblemLetterGaps.cardPrompt(context, card.subtype)
+                ?: return CardTexts(null, null, null, null)
+            val correct = if (gap.expected == "∅") "Правильный ответ — без буквы."
+                else "Правильный ответ — «${gap.expected}»."
+            return CardTexts(correct, null, null, null)
+        }
         if (card.kind == "word_blank" && card.subtype == "t9") {
             additionalRoots.find { it.full == card.word }?.let {
                 return CardTexts("Правильное написание — ${it.full}.", it.rule_hint, null, null)

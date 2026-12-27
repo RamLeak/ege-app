@@ -60,7 +60,7 @@ data class UserStatsSnapshot(
 )
 
 @Serializable
-data class LastRussianProblem(val id: Long, val typeId: Long, val subtypeId: Long?)
+data class LastRussianProblem(val id: Long, val typeId: Long, val subtypeId: Long?, val unsolvedOnly: Boolean = false)
 
 private val Context.userStatsStore by preferencesDataStore("user_stats")
 

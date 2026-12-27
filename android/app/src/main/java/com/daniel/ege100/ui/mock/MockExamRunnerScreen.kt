@@ -61,6 +61,7 @@ import com.daniel.ege100.data.FipiScoreTable
 import com.daniel.ege100.data.MockExamPlan
 import com.daniel.ege100.data.MockExamResultEntity
 import com.daniel.ege100.data.MockExamSchedule
+import com.daniel.ege100.data.RussianExamScoring
 import com.daniel.ege100.data.ProblemEntity
 import com.daniel.ege100.data.UserDataDatabase
 import com.daniel.ege100.data.UserProfileStore
@@ -105,7 +106,15 @@ internal data class MockProblem(
     val controls: com.daniel.ege100.data.RussianAnswerFormat = com.daniel.ege100.data.RussianAnswerFormat(),
 )
 
-internal data class ExamAnswer(val number: Int, val answer: String, val expected: String, val correct: Boolean)
+internal data class ExamAnswer(
+    val number: Int,
+    val answer: String,
+    val expected: String,
+    val points: Int,
+    val maxPoints: Int,
+) {
+    val correct get() = maxPoints > 0 && points == maxPoints
+}
 
 internal data class MockExamRunnerUi(
     val loading: Boolean = true,
@@ -123,7 +132,13 @@ internal data class MockExamRunnerUi(
     val displayTitle: String = "Пробник",
     val answers: List<ExamAnswer> = emptyList(),
     val startElapsedMs: Long = 0L,
-)
+) {
+    val partOneScore get() = answers.sumOf { it.points }
+    val partOneMax get() = problems.sumOf { RussianExamScoring.maxPoints(it.typeNumber) }
+    val mathScore get() = FipiScoreTable.mathTestScore(
+        if (total > 0) correct * FipiScoreTable.mathMaxRaw / total else 0,
+    )
+}
 
 sealed class MockVerdict {
     data object None : MockVerdict()
@@ -227,24 +242,27 @@ internal class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app)
         val typed = cur.userAnswer.trim()
         if (typed.isBlank() && cur.subject != "rus") return
         val expected = current.problem.answer?.trim().orEmpty()
-        if (expected.isBlank()) {
-            advanceWithResult(isCorrect = false, expected = expected, current = current)
-            return
+        val format = current.problem.answerFormat
+        val number = current.typeNumber
+        val result = if (cur.subject == "rus") {
+            ExamAnswer(number, typed, expected, RussianExamScoring.points(number, typed, expected, format),
+                RussianExamScoring.maxPoints(number))
+        } else {
+            ExamAnswer(number, typed, expected, if (AnswerChecker.isCorrect(typed, expected, format)) 1 else 0, 1)
         }
-        // Phase 4 Stage P4-C part А — Convention #48: единая логика.
-        val isCorrect = AnswerChecker.isCorrect(typed, expected, current.problem.answerFormat,
-            orderedDigits = cur.subject == "rus" && current.typeNumber in setOf(8, 22))
-        advanceWithResult(isCorrect = isCorrect, expected = expected, current = current)
+        advanceWithResult(result, current)
     }
 
-    private fun advanceWithResult(isCorrect: Boolean, expected: String, current: MockProblem) {
+    private fun advanceWithResult(result: ExamAnswer, current: MockProblem) {
         val cur = _state.value
+        val isCorrect = result.correct
+        val expected = result.expected
         val newCorrect = cur.correct + if (isCorrect) 1 else 0
         _state.value = cur.copy(
             verdict = if (isCorrect) MockVerdict.Correct(expected) else MockVerdict.Wrong(expected),
             correct = newCorrect,
             total = cur.total + 1,
-            answers = cur.answers + ExamAnswer(current.typeNumber, cur.userAnswer, expected, isCorrect),
+            answers = cur.answers + result,
         )
         // attempt_log с source=mock_exam (для internal) или fipi_exam (для fipi).
         if (cur.userAnswer.isBlank()) return
@@ -284,10 +302,7 @@ internal class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app)
         val cur = _state.value
         val durationMs = System.currentTimeMillis() - startedAtMs
         val totalAttempted = cur.total
-        val raw = if (totalAttempted > 0) {
-            cur.correct * FipiScoreTable.maxRaw(cur.subject) / totalAttempted
-        } else 0
-        val score = FipiScoreTable.rawToTest(cur.subject, raw)
+        val isRussian = cur.subject == "rus"
         _state.value = cur.copy(finished = true, durationMs = durationMs)
         viewModelScope.launch {
             // Phase 4 B1: для fipi используем variant.id как scheduledDate
@@ -304,8 +319,10 @@ internal class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app)
                     completedDate = System.currentTimeMillis(),
                     correct = cur.correct,
                     total = totalAttempted,
-                    score = score,
+                    score = if (isRussian) 0 else cur.mathScore,
                     durationMs = durationMs,
+                    primaryScore = if (isRussian) cur.partOneScore else null,
+                    primaryMax = if (isRussian) cur.partOneMax else null,
                 ),
             )
         }
@@ -523,8 +540,9 @@ private fun FinishedScreen(
     contentPadding: PaddingValues,
 ) {
     val acc = if (st.total > 0) st.correct.toFloat() / st.total else 0f
-    val raw = if (st.total > 0) st.correct * FipiScoreTable.maxRaw(st.subject) / st.total else 0
-    val score = FipiScoreTable.rawToTest(st.subject, raw)
+    val isRussian = st.subject == "rus"
+    val score = if (isRussian) st.partOneScore else st.mathScore
+    val progress = if (isRussian && st.partOneMax > 0) score.toFloat() / st.partOneMax else acc
 
     Scaffold(containerColor = Bg) { inner ->
         Box(
@@ -551,20 +569,21 @@ private fun FinishedScreen(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(
-                                subjectLabel(st.subject),
+                                if (isRussian) "Первая часть" else subjectLabel(st.subject),
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = Label,
                                 modifier = Modifier.weight(1f),
                             )
                             Text("$score", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = SystemGreen)
-                            Text(" /100 · прогноз", fontSize = 13.sp, color = LabelSecondary, modifier = Modifier.padding(bottom = 4.dp))
+                            Text(if (isRussian) " /${st.partOneMax} перв." else " /100 · прогноз", fontSize = 13.sp, color = LabelSecondary, modifier = Modifier.padding(bottom = 4.dp))
                         }
                         Spacer(Modifier.height(6.dp))
-                        AppleProgressBar(progress = acc)
+                        AppleProgressBar(progress = progress)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "${st.correct} из ${st.total} · точность ${(acc * 100).toInt()}%",
+                            text = if (isRussian) "${st.correct} из ${st.total} полностью верно"
+                            else "${st.correct} из ${st.total} · точность ${(acc * 100).toInt()}%",
                             fontSize = 12.sp,
                             color = LabelTertiary,
                         )
@@ -572,8 +591,9 @@ private fun FinishedScreen(
                 }
                 Spacer(Modifier.size(24.dp))
                 if (st.subject == "rus") {
-                    st.answers.filterNot { it.correct }.forEach { item ->
-                        Text("№${item.number} · ${item.answer.ifBlank { "Пропущено" }} → ${item.expected}",
+                    Text("Сочинение оценивается отдельно", color = LabelSecondary)
+                    st.answers.filter { !it.correct && it.maxPoints > 0 }.forEach { item ->
+                        Text("№${item.number} · ${item.points}/${item.maxPoints} · ${item.answer.ifBlank { "Пропущено" }} → ${item.expected}",
                             color = Label, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
                     }
                 }

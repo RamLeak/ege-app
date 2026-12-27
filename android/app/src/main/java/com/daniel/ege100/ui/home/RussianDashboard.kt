@@ -96,6 +96,9 @@ internal fun RussianDashboard(
                 today?.extraType != null -> "Ударения, корни и слабая тема · Сначала ошибки"
                 else -> "Ударения и корни · Сначала ошибки"
             }, color = Color(0xFFE2E6FF), fontSize = 15.sp)
+            today?.reviewed?.takeIf { it > 0 }?.let {
+                Text("Исправлено в повторении квизов · $it", color = Color(0xFFE2E6FF), fontSize = 14.sp)
+            }
             Button(
                 onClick = { onQuiz(if (done == goal) 4 else 0) },
                 enabled = today != null,

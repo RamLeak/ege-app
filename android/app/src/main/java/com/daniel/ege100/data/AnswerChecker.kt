@@ -17,13 +17,10 @@ package com.daniel.ege100.data
  * `красивая|красива` не дробился на варианты, и пользователь не мог
  * ответить ни «красивая», ни «красива». Это критический баг.
  *
- * Дополнительная плюшка для типов вроде «выпишите номера через запятую»:
- * если **и ответ, и пользовательский ввод — чисто цифры** и прямого
- * матча нет — допускаем любую перестановку цифр. Этот fallback покрывает
- * случай где sdamgia не догадался перечислить все 6 перестановок (хотя
- * обычно догадался — см. `235|253|325|352|523|532`).
+ * Последовательности номеров проверяются явно с учётом правил задания.
  */
 object AnswerChecker {
+    private val numberedAnswer = Regex("[0-9](?:[ ,;]*[0-9])*")
 
     /**
      * Возвращает true если ответ пользователя считается верным.
@@ -33,7 +30,13 @@ object AnswerChecker {
      * @param answerFormat `problems.answer_format` — number / string /
      *                    alternatives / multipart / null.
      */
-    fun isCorrect(userAnswer: String, correctAnswer: String?, answerFormat: String?, orderedDigits: Boolean = false): Boolean {
+    fun isCorrect(
+        userAnswer: String,
+        correctAnswer: String?,
+        answerFormat: String?,
+        orderedDigits: Boolean = false,
+        numberedChoices: Boolean = false,
+    ): Boolean {
         // Phase 4 Stage P4-C2 part Г (Convention #55) — defensive guards.
         // Сигнатура расширена до `String?` — некоторые вызывающие места
         // могут когда-нибудь передать null (Kotlin не помешает если
@@ -44,7 +47,7 @@ object AnswerChecker {
         if (correctAnswer.isNullOrBlank()) return false
         if (userAnswer.isBlank()) return false
         return try {
-            checkImpl(userAnswer, correctAnswer, answerFormat, orderedDigits)
+            checkImpl(userAnswer, correctAnswer, answerFormat, orderedDigits, numberedChoices)
         } catch (e: Throwable) {
             android.util.Log.e(
                 "AnswerChecker",
@@ -55,7 +58,21 @@ object AnswerChecker {
         }
     }
 
-    private fun checkImpl(userAnswer: String, correctAnswer: String, answerFormat: String?, orderedDigits: Boolean): Boolean {
+    private fun checkImpl(
+        userAnswer: String, correctAnswer: String, answerFormat: String?, orderedDigits: Boolean, numberedChoices: Boolean,
+    ): Boolean {
+        if (numberedChoices || orderedDigits) {
+            val answer = userAnswer.trim().trimEnd('.')
+            if (!numberedAnswer.matches(answer)) return false
+            val digits = answer.filter { it in '0'..'9' }
+            return splitVariants(correctAnswer).any { variant ->
+                val key = variant.trimEnd('.')
+                if (!numberedAnswer.matches(key)) return@any false
+                val expected = key.filter { it in '0'..'9' }
+                if (orderedDigits) digits == expected
+                else digits.toList().sorted() == expected.toList().sorted()
+            }
+        }
         val nt = normalize(userAnswer)
         if (nt.isEmpty()) return false
         val variants = splitVariants(correctAnswer).map { normalize(it) }.filter { it.isNotEmpty() }
@@ -63,8 +80,6 @@ object AnswerChecker {
 
         // Прямое совпадение с любым вариантом — самый частый кейс.
         if (variants.any { it == nt }) return true
-
-        if (orderedDigits) return false
 
         // multipart: «12345678.» / «16 27» — токены без учёта порядка.
         if (answerFormat == "multipart") {
@@ -76,7 +91,7 @@ object AnswerChecker {
 
         // Fallback: чисто цифровой ответ — допускаем перестановку.
         // Покрывает случай если БД не перечислила все варианты.
-        if (nt.all { it.isDigit() }) {
+        if (answerFormat != "number" && nt.all { it.isDigit() }) {
             val ntSorted = nt.toCharArray().sortedArray().concatToString()
             if (variants.any { v -> v.all { it.isDigit() } && v.toCharArray().sortedArray().concatToString() == ntSorted }) {
                 return true

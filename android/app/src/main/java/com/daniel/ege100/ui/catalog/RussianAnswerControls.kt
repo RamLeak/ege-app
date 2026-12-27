@@ -28,9 +28,12 @@ internal fun RussianAnswerControls(
     enabled: Boolean,
     selectedWord: String? = null,
     onSelectWord: (String) -> Unit = {},
+    savedMatches: String? = null,
+    onMatches: ((String) -> Unit)? = null,
 ) {
     var selectedColumn by rememberSaveable { mutableIntStateOf(0) }
-    val matches = rememberSaveable { mutableStateOf("_____") }
+    var localMatches by rememberSaveable { mutableStateOf("") }
+    val matches = (savedMatches ?: localMatches).padEnd(format.matching.size, '_')
     if (format.words.isNotEmpty()) {
         Text(if (format.removal) "Выбери лишнее слово" else "Выбери слово с ошибкой и впиши исправление", color = Label)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -45,7 +48,7 @@ internal fun RussianAnswerControls(
     if (format.matching.isNotEmpty()) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             format.matching.forEachIndexed { index, letter ->
-                val value = matches.value[index].takeIf { it != '_' } ?: '–'
+                val value = matches[index].takeIf { it != '_' } ?: '–'
                 FilterChip(selectedColumn == index, { selectedColumn = index },
                     { Text("$letter · $value") }, enabled = enabled)
             }
@@ -57,11 +60,15 @@ internal fun RussianAnswerControls(
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         format.numbers.forEach { number ->
             val isMatch = format.matching.isNotEmpty()
-            val selected = if (isMatch) matches.value[selectedColumn] == number else number in answer
+            val selected = if (isMatch) matches[selectedColumn] == number else number in answer
             FilterChip(selected, {
                 if (isMatch) {
-                    matches.value = matches.value.replaceRange(selectedColumn, selectedColumn + 1, number.toString())
-                    onAnswer(matches.value.takeUnless { '_' in it }.orEmpty())
+                    val next = matches.replaceRange(selectedColumn, selectedColumn + 1, number.toString())
+                    if (onMatches != null) onMatches(next)
+                    else {
+                        localMatches = next
+                        onAnswer(next.takeUnless { '_' in it }.orEmpty())
+                    }
                     selectedColumn = (selectedColumn + 1).coerceAtMost(format.matching.lastIndex)
                 } else {
                     val numbers = answer.filter { it in format.numbers }.toSet()
@@ -82,6 +89,7 @@ internal fun LetterTaskContent(
     onValue: (String, String) -> Unit,
     showAnswers: Boolean,
     onToggleAnswers: (() -> Unit)?,
+    letterFeedback: com.daniel.ege100.data.LetterReview? = null,
 ) {
     HtmlRenderer(task.intro, baseFontSizeSp = 17)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -106,17 +114,27 @@ internal fun LetterTaskContent(
                     val saved = values[gap.id]
                     val expected = task.answers.getValue(gap.id)
                     val display = (if (showAnswers) expected else saved)?.ifEmpty { "∅" } ?: "___"
-                    val wrong = showAnswers && saved?.let { if (it == "∅") "" else it } != expected
+                    val wrong = showAnswers && gap.id in letterFeedback?.wrongIds.orEmpty()
+                    val missed = showAnswers && saved == null
                     FilterChip(
                         selected = active == gap.id,
                         onClick = { onSelect(gap.id) },
                         enabled = !showAnswers,
                         label = { Text("$prefix$display$tail", fontSize = 15.sp,
-                            color = if (wrong) SystemRed else Label) },
+                            color = when {
+                                wrong -> SystemRed
+                                missed -> LabelSecondary
+                                showAnswers -> SystemGreen
+                                else -> Label
+                            }) },
                         modifier = Modifier.semantics {
                             contentDescription = "Строка ${row.number}. $prefix, пропуск, $tail" +
                                 if (showAnswers) {
-                                    if (wrong) ". Правильно: $display" else ". Верно: $display"
+                                    when {
+                                        missed -> ". Пропущено. Правильно: $display"
+                                        wrong -> ". Правильно: $display"
+                                        else -> ". Верно: $display"
+                                    }
                                 } else ""
                         },
                     )
@@ -144,7 +162,11 @@ internal fun LetterTaskContent(
             }
         }
     }
+    if (showAnswers && letterFeedback != null) {
+        Text("Пропуски · ${letterFeedback.correct} верно, ${letterFeedback.wrongIds.size} ошибок, " +
+            "${letterFeedback.unanswered} без ответа", color = Label)
+    }
     onToggleAnswers?.let {
-        TextButton(onClick = it) { Text(if (showAnswers) "Мои буквы" else "Проверить пропуски") }
+        TextButton(onClick = it, enabled = showAnswers || values.isNotEmpty()) { Text(if (showAnswers) "Мои буквы" else "Проверить пропуски") }
     }
 }

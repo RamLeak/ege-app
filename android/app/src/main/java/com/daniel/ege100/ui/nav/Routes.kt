@@ -36,6 +36,7 @@ data class ProblemDetailRoute(
     val subtypeId: Long? = null,
     /** Phase 3 Stage C — открыто из «Ошибки → Перерешать». */
     val fromErrors: Boolean = false,
+    val unsolvedOnly: Boolean = false,
 )
 
 @Serializable

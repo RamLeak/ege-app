@@ -52,6 +52,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.daniel.ege100.data.ProblemDraft
+import com.daniel.ege100.data.ProblemDraftStore
+import com.daniel.ege100.data.LetterReview
+import com.daniel.ege100.data.review
+import com.daniel.ege100.data.isRussianNumberSet
 import com.daniel.ege100.data.AnswerChecker
 import com.daniel.ege100.data.AttemptLogEntity
 import com.daniel.ege100.data.CatalogDao
@@ -87,6 +92,10 @@ import com.daniel.ege100.ui.theme.SystemGreen
 import com.daniel.ege100.ui.theme.SystemGreenTint
 import com.daniel.ege100.ui.theme.SystemRed
 import com.daniel.ege100.ui.theme.SystemRedTint
+import androidx.room.withTransaction
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -126,6 +135,11 @@ internal data class ProblemUiState(
     val showCorrectLetters: Boolean = false,
     val solved: Boolean = false,
     val selectedWord: String? = null,
+    val matches: String = "",
+    val letterReview: LetterReview? = null,
+    val hasNextUnsolved: Boolean = false,
+    val saving: Boolean = false,
+    val saveFailed: Boolean = false,
 )
 
 internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) {
@@ -142,19 +156,25 @@ internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) 
     private var fromErrors: Boolean = false
     private var loadJob: kotlinx.coroutines.Job? = null
     private var ids: List<Long> = emptyList()
+    private var solvedIds: Set<Long> = emptySet()
+    private var unsolvedOnly: Boolean = false
 
-    fun start(problemId: Long, typeId: Long, subtypeId: Long?, fromErrors: Boolean = false) {
+    fun start(problemId: Long, typeId: Long, subtypeId: Long?, fromErrors: Boolean = false,
+        unsolvedOnly: Boolean = false,
+    ) {
         if (this.initialProblemId == problemId &&
             this.typeId == typeId &&
             this.subtypeId == subtypeId &&
-            this.fromErrors == fromErrors &&
+            this.fromErrors == fromErrors && this.unsolvedOnly == unsolvedOnly &&
             _state.value.problem != null
         ) return
         this.initialProblemId = problemId
         this.typeId = typeId
         this.subtypeId = subtypeId
         this.fromErrors = fromErrors
+        this.unsolvedOnly = unsolvedOnly
         ids = emptyList()
+        solvedIds = emptySet()
         loadProblem(problemId)
     }
 
@@ -173,8 +193,13 @@ internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) 
             val subject = previous.subject?.takeIf { it.id == problem.subjectId } ?: dao.getSubject(problem.subjectId)
             if (ids.isEmpty() && !fromErrors) {
                 ids = (if (sid == null) dao.getProblemIdsByType(typeId) else dao.getProblemIdsBySubtype(sid)).sorted()
+                solvedIds = attemptLogDao.getSolvedIds().toHashSet()
             }
-            val index = ids.binarySearch(problemId)
+            val position = ids.binarySearch(problemId).takeIf { it >= 0 }
+            val visibleIds = if (unsolvedOnly) ids.filter { it == problem.id || it !in solvedIds } else ids
+            val index = visibleIds.binarySearch(problem.id)
+            val solved = if (fromErrors) attemptLogDao.wasSolved(problem.id) else problem.id in solvedIds
+            val draft = if (subject?.slug == "rus") ProblemDraftStore.get(getApplication(), problem.id) else null
             val letterTask = if (subject?.slug == "rus" && type?.number in 9..12)
                 com.daniel.ege100.data.ProblemLetterGaps.find(getApplication(), problem, type!!.number)
                 else null
@@ -193,13 +218,17 @@ internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) 
                 subtype = subtype,
                 subject = subject,
                 position = index + 1,
-                total = ids.size,
+                total = visibleIds.size,
                 hasPrev = index > 0,
-                hasNext = index >= 0 && index < ids.lastIndex,
+                hasNext = index >= 0 && index < visibleIds.lastIndex,
+                hasNextUnsolved = position != null && ids.drop(position + 1).any { it !in solvedIds },
                 letterTask = letterTask,
                 answerControls = answerControls,
-                solved = attemptLogDao.wasSolved(problem.id),
-                userAnswer = "",
+                solved = solved,
+                userAnswer = draft?.answer.orEmpty(),
+                letters = draft?.letters.orEmpty().filterKeys { it in letterTask?.answers.orEmpty() },
+                selectedWord = draft?.selectedWord?.takeIf { it in answerControls.words },
+                matches = draft?.matches.orEmpty().take(answerControls.matching.size),
                 checkResult = CheckResult.Idle,
                 isSolutionExpanded = false,
                 rule = rule,
@@ -208,15 +237,37 @@ internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) 
             )
             if (subject?.slug == "rus" && !fromErrors) {
                 UserStatsStore.rememberRussianProblem(getApplication(),
-                    com.daniel.ege100.data.LastRussianProblem(problem.id, problem.typeId, sid))
+                    com.daniel.ege100.data.LastRussianProblem(problem.id, problem.typeId, sid, unsolvedOnly))
             }
         }
     }
 
-    fun setAnswer(v: String) { _state.value = _state.value.copy(userAnswer = v) }
+    fun setAnswer(value: String) {
+        val cur = _state.value
+        if (cur.loading || cur.saving || cur.checkResult == CheckResult.Correct) return
+        val matching = cur.answerControls.matching
+        val digits = value.filter { it in cur.answerControls.numbers }
+        val matches = if (matching.isNotEmpty()) digits.take(matching.size) else ""
+        saveDraft(cur.copy(userAnswer = value, matches = matches))
+    }
 
     fun selectWord(word: String) {
-        _state.value = _state.value.copy(selectedWord = word)
+        saveDraft(_state.value.copy(selectedWord = word))
+    }
+
+    fun setMatches(value: String) {
+        val cur = _state.value
+        saveDraft(cur.copy(matches = value, userAnswer = value.takeUnless { '_' in it }.orEmpty()))
+    }
+
+    private fun saveDraft(state: ProblemUiState) {
+        _state.value = state
+        val id = state.problem?.id ?: return
+        if (state.subject?.slug == "rus") {
+            ProblemDraftStore.save(getApplication(), id, ProblemDraft(
+                state.userAnswer, state.letters, state.selectedWord, state.matches, System.currentTimeMillis(),
+            ))
+        }
     }
 
     fun selfAssess(solved: Boolean) {
@@ -232,17 +283,32 @@ internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) 
     fun putLetter(id: String, value: String) {
         val cur = _state.value
         val normalized = if (value == "∅") value else value.lowercase().filter { it in 'а'..'я' || it == 'ё' }.take(3)
-        _state.value = cur.copy(letters = if (normalized.isEmpty()) cur.letters - id
-            else cur.letters + (id to normalized))
+        if (id !in cur.letterTask?.answers.orEmpty()) return
+        saveDraft(cur.copy(
+            letters = if (normalized.isEmpty()) cur.letters - id else cur.letters + (id to normalized),
+            letterReview = null,
+            showCorrectLetters = false,
+        ))
     }
 
     fun toggleLetters() {
         val cur = _state.value
-        _state.value = cur.copy(showCorrectLetters = !cur.showCorrectLetters)
+        if (cur.showCorrectLetters) {
+            _state.value = cur.copy(showCorrectLetters = false)
+            return
+        }
+        val task = cur.letterTask ?: return
+        if (cur.letters.isEmpty()) return
+        val reviewed = task.review(cur.letters)
+        _state.value = cur.copy(showCorrectLetters = true, letterReview = reviewed)
+        if (reviewed != cur.letterReview) viewModelScope.launch {
+            com.daniel.ege100.srs.SrsRepository.addProblemLetterMistakes(getApplication(), task, reviewed.wrongIds)
+        }
     }
 
     fun check() {
         val cur = _state.value
+        if (cur.loading || cur.saving || cur.checkResult == CheckResult.Correct) return
         val expected = cur.problem?.answer
         if (expected.isNullOrBlank()) {
             _state.value = cur.copy(checkResult = CheckResult.SkippedEmpty)
@@ -262,7 +328,8 @@ internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) 
         val wrongWord = cur.answerControls.wrongWord
         val correctionMatches = wrongWord == null || cur.selectedWord == null || wrongWord == cur.selectedWord
         val correct = correctionMatches && AnswerChecker.isCorrect(typed, expected, cur.problem.answerFormat,
-            orderedDigits = cur.subject?.slug == "rus" && cur.type?.number in setOf(8, 22))
+            orderedDigits = cur.subject?.slug == "rus" && cur.type?.number in setOf(8, 22),
+            numberedChoices = cur.subject?.slug == "rus" && isRussianNumberSet(cur.type?.number, expected))
         // Keep the result of the first attempt and record a subsequent successful correction.
         // Phase 4 Stage P4-D2 part Г (Convention #67) — breadcrumb для crash report.
         com.daniel.ege100.data.BreadcrumbLog.add(
@@ -283,45 +350,68 @@ internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) 
         val key = if (subject.slug == "mathb") "math" else subject.slug
         val now = System.currentTimeMillis()
         val durationMs = if (cur.openedAtMs > 0L) (now - cur.openedAtMs).coerceAtLeast(0L) else 0L
-        viewModelScope.launch {
-            // Phase 3 Stage C — пишем в attempt_log (всегда) и error_log (при ошибке).
-            attemptLogDao.insert(
-                AttemptLogEntity(
-                    problemId = problem.id,
-                    subject = key,
-                    typeNumber = type.number,
-                    subtypeId = problem.subtypeId,
-                    isCorrect = isCorrect,
-                    durationMs = durationMs,
-                    timestamp = now,
-                    source = if (cur.fromErrors) "errors_retry" else "problem",
-                ),
-            )
-            UserStatsStore.recordAttempt(
-                context = getApplication(),
-                subject = key,
-                typeNumber = type.number,
-                subtypeId = problem.subtypeId,
-                isCorrect = isCorrect,
-            )
-            StreakStore.onProblemSolved(getApplication())
-            if (!isCorrect) {
-                val expected = problem.answer.orEmpty()
-                if (expected.isNotBlank()) {
-                    errorLogDao.insert(
-                        ErrorLogEntity(
-                            problemId = problem.id,
-                            userAnswer = cur.userAnswer.trim(),
-                            correctAnswer = expected,
-                            timestamp = now,
-                            isResolved = false,
-                        ),
+        _state.value = _state.value.copy(saving = true, saveFailed = false)
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) {
+                try {
+                    userDb.withTransaction {
+                        attemptLogDao.insert(
+                            AttemptLogEntity(
+                                problemId = problem.id,
+                                subject = key,
+                                typeNumber = type.number,
+                                subtypeId = problem.subtypeId,
+                                isCorrect = isCorrect,
+                                durationMs = durationMs,
+                                timestamp = now,
+                                source = if (cur.fromErrors) "errors_retry" else "problem",
+                            ),
+                        )
+                        val expected = problem.answer.orEmpty()
+                        if (isCorrect) {
+                            errorLogDao.markAllResolvedFor(problem.id)
+                        } else if (expected.isNotBlank()) {
+                            errorLogDao.insert(
+                                ErrorLogEntity(
+                                    problemId = problem.id,
+                                    userAnswer = cur.userAnswer.trim(),
+                                    correctAnswer = expected,
+                                    timestamp = now,
+                                ),
+                            )
+                        }
+                    }
+                    if (isCorrect) solvedIds = solvedIds + problem.id
+                } catch (e: android.database.sqlite.SQLiteException) {
+                    android.util.Log.e("ProblemDetail", "Could not save attempt", e)
+                    _state.value = _state.value.copy(
+                        checkResult = cur.checkResult, solved = cur.solved, saveFailed = true,
                     )
+                    return@withContext
+                } finally {
+                    _state.value = _state.value.copy(saving = false)
                 }
-            } else {
-                // Phase 3 Stage C — при правильном ответе в режиме «Перерешать»
-                // помечаем все неперерешённые записи этой задачи как resolved.
-                errorLogDao.markAllResolvedFor(problem.id)
+                try {
+                    UserStatsStore.recordAttempt(
+                        context = getApplication(),
+                        subject = key,
+                        typeNumber = type.number,
+                        subtypeId = problem.subtypeId,
+                        isCorrect = isCorrect,
+                    )
+                    StreakStore.onProblemSolved(getApplication())
+                    if (cur.letterReview == null && cur.letters.isNotEmpty()) {
+                        cur.letterTask?.let { task ->
+                            com.daniel.ege100.srs.SrsRepository.addProblemLetterMistakes(
+                                getApplication(), task, task.review(cur.letters).wrongIds,
+                            )
+                        }
+                    }
+                } catch (e: java.io.IOException) {
+                    android.util.Log.w("ProblemDetail", "Could not update practice stats", e)
+                } catch (e: android.database.sqlite.SQLiteException) {
+                    android.util.Log.w("ProblemDetail", "Could not update review cards", e)
+                }
             }
         }
     }
@@ -347,21 +437,18 @@ internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) 
 
     fun nextUnsolved() {
         val cur = _state.value
-        if (!cur.hasNext || cur.loading) return
+        if (cur.loading || cur.saving || fromErrors) return
         val id = cur.problem?.id ?: return
-        viewModelScope.launch {
-            val solved = attemptLogDao.getSolvedIds().toHashSet()
-            ids.drop(cur.position).firstOrNull { it !in solved }?.let {
-                if (_state.value.problem?.id == id && !_state.value.loading) loadProblem(it)
-            } ?: android.widget.Toast.makeText(getApplication<Application>(), "Дальше все задания решены",
-                android.widget.Toast.LENGTH_SHORT).show()
-        }
+        ids.firstOrNull { it > id && it !in solvedIds }?.let(::loadProblem)
     }
 
     private fun goRelative(step: Int) {
         val cur = _state.value
-        if (cur.loading || fromErrors) return
-        ids.getOrNull(cur.position - 1 + step)?.let(::loadProblem)
+        if (cur.loading || cur.saving || fromErrors) return
+        val id = cur.problem?.id ?: return
+        val candidates = if (step > 0) ids.asSequence().filter { it > id }
+            else ids.asReversed().asSequence().filter { it < id }
+        candidates.firstOrNull { !unsolvedOnly || it !in solvedIds }?.let(::loadProblem)
     }
 }
 
@@ -381,11 +468,12 @@ internal fun ProblemDetailScreen(
     onBack: () -> Unit,
     contentPadding: PaddingValues,
     fromErrors: Boolean = false,
+    unsolvedOnly: Boolean = false,
     onOpenAiSettings: () -> Unit = {},
     vm: ProblemDetailViewModel = viewModel(),
 ) {
-    LaunchedEffect(problemId, typeId, subtypeId, fromErrors) {
-        vm.start(problemId, typeId, subtypeId, fromErrors)
+    LaunchedEffect(problemId, typeId, subtypeId, fromErrors, unsolvedOnly) {
+        vm.start(problemId, typeId, subtypeId, fromErrors, unsolvedOnly)
     }
     val st by vm.state.collectAsState()
     val haptic = LocalHapticFeedback.current
@@ -418,7 +506,7 @@ internal fun ProblemDetailScreen(
         topBar = {
             LargeTitleBar(
                 title = st.type?.let { "№${it.number}" } ?: "Задача",
-                subtitle = st.subtype?.title ?: st.type?.title,
+                subtitle = if (unsolvedOnly) "Только нерешённые" else st.subtype?.title ?: st.type?.title,
                 trailingPosition = if (st.total > 0) "${st.position}/${st.total}" else null,
                 onBack = onBack,
                 rightContent = if (currentPid != null) {
@@ -439,8 +527,8 @@ internal fun ProblemDetailScreen(
         containerColor = Bg,
         bottomBar = {
             PrevNextBar(
-                hasPrev = st.hasPrev,
-                hasNext = st.hasNext,
+                hasPrev = st.hasPrev && !st.saving,
+                hasNext = st.hasNext && !st.saving,
                 onPrev = { vm.goPrev() },
                 onNext = { vm.goNext() },
                 contentPadding = contentPadding,
@@ -567,8 +655,7 @@ private fun ProblemBody(
                 else {
                     var active by remember(problem.id) { mutableStateOf<String?>(null) }
                     LetterTaskContent(task, st.letters, active, { active = it }, vm::putLetter,
-                        st.showCorrectLetters, if (st.checkResult is CheckResult.Correct ||
-                            st.checkResult is CheckResult.Wrong || st.isSolutionExpanded) vm::toggleLetters else null)
+                        st.showCorrectLetters, vm::toggleLetters, st.letterReview)
                 }
             }
         }
@@ -585,7 +672,7 @@ private fun ProblemBody(
                     if (st.solved) Text("Задание уже решено", color = SystemGreen)
                     androidx.compose.runtime.key(problem.id) {
                         RussianAnswerControls(st.answerControls, st.userAnswer, vm::setAnswer, !isCorrect,
-                            st.selectedWord, vm::selectWord)
+                            st.selectedWord, vm::selectWord, st.matches, vm::setMatches)
                     }
                     IosTextField(
                         value = st.userAnswer,
@@ -608,24 +695,26 @@ private fun ProblemBody(
                             modifier = Modifier.offset(y = (-8).dp),
                         )
                     }
+                    if (st.saveFailed) Text("Не удалось сохранить ответ. Попробуй ещё раз.", color = SystemRed)
                     // Phase 4 Stage P4-C part Г2 (Convention #52) — при CORRECT
                     // кнопка «Проверить» заменяется на «Далее →» в той же
                     // позиции. Палец не двигается. При WRONG / Idle —
                     // остаётся «Проверить» (повторный клик допустим).
                     PrimaryButton(
                         text = when {
-                            isCorrect && st.hasNext -> "Следующее нерешённое"
+                            isCorrect && st.hasNextUnsolved -> "Следующее нерешённое"
                             isCorrect -> "Готово"
                             st.userAnswer.isBlank() -> "Показать решение"
                             else -> "Проверить"
                         },
                         onClick = {
                             if (isCorrect) {
-                                if (st.hasNext) vm.nextUnsolved()
+                                if (st.hasNextUnsolved) vm.nextUnsolved()
                             } else {
                                 vm.check()
                             }
                         },
+                        enabled = !st.saving && (!isCorrect || st.hasNextUnsolved),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         SecondaryButton(

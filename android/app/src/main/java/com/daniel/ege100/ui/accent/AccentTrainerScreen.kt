@@ -341,7 +341,7 @@ class AccentTrainerViewModel(app: Application) : AndroidViewModel(app) {
                                 isCorrect = isRight,
                                 durationMs = 0L,
                                 timestamp = System.currentTimeMillis(),
-                                source = "accent_trainer",
+                                source = "rus_quiz:4:${word.word}",
                             ),
                         )
                     }

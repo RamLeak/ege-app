@@ -163,7 +163,7 @@ class ParonymTrainerViewModel(app: Application) : AndroidViewModel(app) {
                         isCorrect = isRight,
                         durationMs = 0,
                         timestamp = System.currentTimeMillis(),
-                        source = "paronym_trainer",
+                        source = "rus_quiz:5:${current.wrong_word.lowercase()}/${current.correct_word.lowercase()}",
                     ),
                 )
             }

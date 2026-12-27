@@ -225,7 +225,7 @@ private fun Results(vm: QuizViewModel, exit: () -> Unit) {
         }
         if (wrong.isNotEmpty()) {
             QuizAction("Разобрать ошибки · ${wrong.size}", !vm.saving) {
-                vm.start(wrong.map { it.question }.shuffled(), false)
+                vm.start(wrong.map { it.question }.shuffled(), false, repeatErrors = true)
             }
         }
         OutlinedButton(onClick = exit, enabled = !vm.saving, modifier = Modifier.fillMaxWidth()) {

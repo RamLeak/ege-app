@@ -25,20 +25,6 @@ import com.daniel.ege100.ui.theme.SystemGreen
 import com.daniel.ege100.ui.theme.SystemOrange
 import com.daniel.ege100.ui.theme.SystemRed
 
-/**
- * Phase 3 Stage B part Г — карточка предиктора балла.
- *
- *   📊 Прогноз балла
- *   Математика  72/100   цель 80    [progress bar]
- *   Русский     85/100   цель 80    [progress bar]
- *
- * Цветовая логика для testScore vs targetScore:
- *   testScore >= target          → SystemGreen
- *   testScore >= target - 10     → SystemOrange
- *   иначе                        → SystemRed
- *
- * При confidence < 0.3 — подсказка «Реши больше задач для точного прогноза».
- */
 @Composable
 fun PredictorCard(
     math: PredictorResult,
@@ -60,7 +46,22 @@ fun PredictorCard(
             Spacer(Modifier.height(18.dp))
             PredictorRow(label = "Математика", result = math, target = targetScore)
             Spacer(Modifier.height(16.dp))
-            PredictorRow(label = "Русский", result = rus, target = targetScore)
+            Text("Русский · первая часть", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Label)
+            Spacer(Modifier.height(6.dp))
+            if (rus.completedMocks == 0) {
+                Text("Пройди пробник для оценки результата", fontSize = 12.sp, color = LabelTertiary)
+            } else {
+                Text("${rus.rawScore} / ${rus.maxRaw} первичных", fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold, color = Label)
+                Spacer(Modifier.height(6.dp))
+                AppleProgressBar(progress = rus.rawScore.toFloat() / rus.maxRaw)
+                Spacer(Modifier.height(6.dp))
+                Text(when (rus.completedMocks) {
+                    1 -> "Результат последнего пробника"
+                    2 -> "Среднее за два пробника"
+                    else -> "Среднее за три пробника"
+                }, fontSize = 12.sp, color = LabelTertiary)
+            }
         }
     }
 }

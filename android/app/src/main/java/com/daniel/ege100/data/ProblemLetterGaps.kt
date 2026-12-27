@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
 import java.security.MessageDigest
 
 @Serializable
@@ -51,6 +52,21 @@ internal data class LetterTask(
     }
 }
 
+internal data class LetterReview(val correct: Int, val wrongIds: Set<String>, val unanswered: Int)
+
+internal fun LetterTask.review(values: Map<String, String>): LetterReview {
+    val filled = answers.filterKeys { it in values }
+    val wrong = filled.keys.filterTo(linkedSetOf()) { id ->
+        val value = values.getValue(id)
+        (if (value == "∅") "" else value) != filled[id]
+    }
+    return LetterReview(filled.size - wrong.size, wrong, answers.size - filled.size)
+}
+
+internal const val PROBLEM_LETTER_CARD = "problem_letter"
+
+internal data class LetterCardPrompt(val masked: String, val expected: String, val type: Int)
+
 @Serializable
 internal data class LetterTaskFile(val version: Int, val entries: List<LetterTask>)
 
@@ -61,18 +77,34 @@ internal object ProblemLetterGaps {
 
     suspend fun find(context: Context, problem: ProblemEntity, type: Int): LetterTask? =
         withContext(Dispatchers.IO) {
-            lock.withLock {
-                if (entries == null) {
-                    entries = try {
-                        val raw = context.assets.open("problem_letter_gaps.json").bufferedReader().use { it.readText() }
-                        val file = json.decodeFromString<LetterTaskFile>(raw)
-                        if (file.version == 1) file.entries.associateBy { it.problemId } else emptyMap()
-                    } catch (e: Exception) {
-                        android.util.Log.w("ProblemLetterGaps", "Could not read the task markup", e)
-                        emptyMap()
-                    }
-                }
-                entries?.get(problem.id)
-            }?.takeIf { it.type == type && it.matches(problem) }
+            load(context)[problem.id]?.takeIf { it.type == type && it.matches(problem) }
         }
+
+    suspend fun cardPrompt(context: Context, key: String): LetterCardPrompt? {
+        val parts = key.split(':', limit = 2)
+        val problemId = parts.firstOrNull()?.toLongOrNull() ?: return null
+        val id = parts.getOrNull(1) ?: return null
+        val task = load(context)[problemId]?.takeIf { it.status == "supported" } ?: return null
+        val gap = task.gaps.firstOrNull { it.id == id } ?: return null
+        val answer = task.answers[id] ?: return null
+        return LetterCardPrompt(gap.word, answer.ifEmpty { "∅" }, task.type)
+    }
+
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    private suspend fun load(context: Context): Map<Long, LetterTask> = withContext(Dispatchers.IO) {
+        lock.withLock {
+            entries ?: (try {
+                context.assets.open("problem_letter_gaps.json").buffered().use { input ->
+                    val file = json.decodeFromStream<LetterTaskFile>(input)
+                    if (file.version == 1) file.entries.associateBy { it.problemId } else emptyMap()
+                }
+            } catch (e: java.io.IOException) {
+                android.util.Log.w("ProblemLetterGaps", "Could not read the task markup", e)
+                emptyMap()
+            } catch (e: kotlinx.serialization.SerializationException) {
+                android.util.Log.w("ProblemLetterGaps", "Invalid task markup", e)
+                emptyMap()
+            }).also { entries = it }
+        }
+    }
 }

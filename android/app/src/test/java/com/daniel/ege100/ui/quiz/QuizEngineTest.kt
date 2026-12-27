@@ -26,7 +26,7 @@ class QuizEngineTest {
         assertEquals(bank.size, bank.distinctBy { it.key }.size)
         for (q in bank) {
             assertTrue(q.word, q.options.size > 1)
-            assertEquals(1, q.options.count { it == q.correct })
+            assertEquals(1, q.options.count { Mark(q, it).right })
             assertEquals(q.solution, q.display(q.correct))
         }
         spellingTopics.forEach { (topic, words) ->
@@ -54,7 +54,7 @@ class QuizEngineTest {
     }
 
     @Test fun dailyPlanAdaptsToYesterdayAndResumesWithoutRepeats() {
-        val prior = List(8) { QuizHistory("trainer", 9, false, 1) }
+        val prior = List(8) { QuizHistory("problem", 9, false, 1, problemId = it.toLong()) }
         val solved = bank.filter { it.type == 4 }.take(2)
         val history = prior + solved.map { QuizHistory(it.key, it.type, true, 10) }
         assertEquals(DailyPlan(2, 3), plan(history, 10))
@@ -69,7 +69,15 @@ class QuizEngineTest {
 
     @Test fun dailyPlanStopsAtGoalAndHasAColdStart() {
         assertEquals(6, dailyWords(bank, emptyList(), 10, emptySet()).count { it.type == 4 })
-        val history = List(10) { QuizHistory("trainer", 4, true, 10) }
+        val history = List(10) { QuizHistory("problem", 4, true, 10, problemId = it.toLong()) }
         assertTrue(dailyWords(bank, history, 10, emptySet()).isEmpty())
+    }
+    @Test fun dailyPlanCountsUniqueItemsAndTracksRetakesSeparately() {
+        val attempt = QuizHistory("problem", 9, false, 20, problemId = 6268)
+        val quiz = QuizHistory(bank.first { it.type == 4 }.key, 4, false, 20)
+        val retry = quiz.copy(source = "retry:${quiz.source}", correct = true)
+        val history = listOf(attempt, attempt.copy(correct = true), quiz, quiz, retry, retry)
+        assertEquals(2, plan(history, 10).done)
+        assertEquals(1, plan(history, 10).reviewed)
     }
 }

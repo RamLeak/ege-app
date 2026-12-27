@@ -241,7 +241,7 @@ fun EgeApp() {
                     onFipiVariants = { navController.navigate(FipiVariantsRoute) },
                     onSrsReview = { navController.navigate(SrsReviewRoute) },
                     onQuiz = { navController.navigate(RussianQuizRoute(it)) },
-                    onResume = { p -> navController.navigate(ProblemDetailRoute(p.id, p.typeId, p.subtypeId)) },
+                    onResume = { p -> navController.navigate(ProblemDetailRoute(p.id, p.typeId, p.subtypeId, unsolvedOnly = p.unsolvedOnly)) },
                     onRules = { navController.navigate(RussianRulesRoute) },
                     onRussian = { navController.navigate(TypesRoute(it)) },
                 )
@@ -386,12 +386,13 @@ fun EgeApp() {
                         subtypeId = args.subtypeId,
                         contentPadding = padding,
                         onBack = { navController.popBackStack() },
-                        onProblemClick = { pid ->
+                        onProblemClick = { pid, unsolvedOnly ->
                             navController.navigate(
                                 ProblemDetailRoute(
                                     problemId = pid,
                                     typeId = args.typeId,
                                     subtypeId = args.subtypeId,
+                                    unsolvedOnly = unsolvedOnly,
                                 ),
                             )
                         },
@@ -408,6 +409,7 @@ fun EgeApp() {
                         contentPadding = padding,
                         onBack = { navController.popBackStack() },
                         fromErrors = args.fromErrors,
+                        unsolvedOnly = args.unsolvedOnly,
                         onOpenAiSettings = { navController.navigate(SettingsRoute) },
                     )
                 }
