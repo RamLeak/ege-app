@@ -57,7 +57,9 @@ internal fun russianAnswerFormat(type: Int, html: String): RussianAnswerFormat {
             RussianAnswerFormat(words = words, removal = "исключив" in instruction)
         }
         8, 22 -> {
-            val groups = document.select(".col_content")
+            val groups = document.select(".col_content").filter { group ->
+                group.parents().none { it.hasClass("col_content") }
+            }
             val left = groups.getOrNull(0)?.select("p")?.mapNotNull { matchingRowLabel(it.text()) }.orEmpty()
             val right = groups.getOrNull(1)?.select("p")?.mapNotNull { rowNumber(it.text()) }.orEmpty()
             if (left == "АБВГД".toList() && right.size >= 5 && right == right.distinct()) {
