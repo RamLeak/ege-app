@@ -174,7 +174,7 @@ fun ProfileScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         AppleListRow(
                             title = "Версия",
-                            subtitle = "0.1.0 (Phase 3 Stage A)",
+                            subtitle = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(),
                             leadingEmoji = "📦",
                             leadingTint = SystemBlueTint,
                             trailing = null,

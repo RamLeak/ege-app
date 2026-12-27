@@ -114,6 +114,13 @@ interface MockExamResultDao {
     @Insert
     suspend fun insert(result: MockExamResultEntity): Long
 
+    @Query("""
+        SELECT EXISTS(SELECT 1 FROM mock_exam_results
+        WHERE subject = 'rus' AND source = :source AND scheduled_date = :scheduledDate
+        AND plan_index = :planIndex AND completed_date = :submittedAt)
+    """)
+    suspend fun hasRussianSubmission(source: String, scheduledDate: String, planIndex: Int, submittedAt: Long): Boolean
+
     @Query("SELECT * FROM mock_exam_results ORDER BY completed_date DESC")
     fun observeAll(): Flow<List<MockExamResultEntity>>
 

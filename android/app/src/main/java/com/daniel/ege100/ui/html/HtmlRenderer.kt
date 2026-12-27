@@ -326,7 +326,7 @@ private suspend fun loadImageFromAsset(
     val isSvg = cleaned.endsWith(".svg", ignoreCase = true)
     try {
         val image = if (isSvg) {
-            context.assets.open(cleaned).use { stream ->
+            com.daniel.ege100.data.MathMediaPack.open(context, cleaned).use { stream ->
                 val svg = SVG.getFromInputStream(stream)
                 val docW = if (svg.documentWidth > 0f) svg.documentWidth else 100f
                 val docH = if (svg.documentHeight > 0f) svg.documentHeight else 24f
@@ -342,7 +342,7 @@ private suspend fun loadImageFromAsset(
                 RenderedImage(bmp, widthPx, targetHeightPx.toFloat(), docW / docH)
             }
         } else {
-            context.assets.open(cleaned).use { stream ->
+            com.daniel.ege100.data.MathMediaPack.open(context, cleaned).use { stream ->
                 var bmp = BitmapFactory.decodeStream(stream)
                     ?: error("BitmapFactory вернул null для $cleaned")
                 val srcW = bmp.width.toFloat().coerceAtLeast(1f)
@@ -389,7 +389,7 @@ private suspend fun readSvgSize(context: Context, assetPath: String): SvgSize? =
         if (!cleaned.endsWith(".svg", ignoreCase = true)) return@withContext null
         svgSizes.get(cleaned)?.let { return@withContext it }
         try {
-            context.assets.open(cleaned).use { stream ->
+            com.daniel.ege100.data.MathMediaPack.open(context, cleaned).use { stream ->
                 val buf = ByteArray(1024)
                 val n = stream.read(buf)
                 if (n <= 0) return@withContext null
@@ -556,6 +556,7 @@ internal data class HtmlChoice(
     val label: String,
     val selected: Boolean,
     val enabled: Boolean,
+    val emphasize: Boolean = true,
     val select: () -> Unit,
 )
 
@@ -686,8 +687,8 @@ private fun InlineFlow(
         append(ann)
         choices.forEach { (range, choice) ->
             val emphasis = SpanStyle(
-                color = SystemBlue,
-                fontWeight = FontWeight.Bold,
+                color = if (choice.emphasize || choice.selected) SystemBlue else androidx.compose.ui.graphics.Color.Unspecified,
+                fontWeight = if (choice.emphasize) FontWeight.Bold else null,
                 background = if (choice.selected) SystemBlueTint else androidx.compose.ui.graphics.Color.Unspecified,
             )
             if (choice.enabled) {

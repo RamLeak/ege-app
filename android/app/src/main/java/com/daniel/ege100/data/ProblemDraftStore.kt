@@ -22,6 +22,7 @@ data class ProblemDraft(
     val selectedWord: String? = null,
     val matches: String = "",
     val updatedAt: Long = 0,
+    val essayChecks: Set<Int> = emptySet(),
 )
 
 private val Context.problemDrafts by preferencesDataStore("problem_drafts")

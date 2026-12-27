@@ -241,6 +241,10 @@ fun EgeApp() {
                     onFipiVariants = { navController.navigate(FipiVariantsRoute) },
                     onSrsReview = { navController.navigate(SrsReviewRoute) },
                     onQuiz = { navController.navigate(RussianQuizRoute(it)) },
+                    onPractice = { title, ids -> navController.navigate(MockExamRunnerRoute(
+                            planIndex = -1, subject = "rus",
+                            practiceIdsCsv = ids.joinToString(","), practiceTitle = title,
+                        )) },
                     onMistakeQuiz = { navController.navigate(MistakeQuizPickerRoute) },
                     onResume = { p -> navController.navigate(ProblemDetailRoute(p.id, p.typeId, p.subtypeId, unsolvedOnly = p.unsolvedOnly)) },
                     onRules = { navController.navigate(RussianRulesRoute) },
@@ -428,6 +432,10 @@ fun EgeApp() {
                         onBack = { navController.popBackStack() },
                         fromErrors = args.fromErrors,
                         unsolvedOnly = args.unsolvedOnly,
+                        onPractice = { title, ids -> navController.navigate(MockExamRunnerRoute(
+                            planIndex = -1, subject = "rus",
+                            practiceIdsCsv = ids.joinToString(","), practiceTitle = title,
+                        )) },
                         onOpenAiSettings = { navController.navigate(SettingsRoute) },
                     )
                 }
@@ -516,6 +524,9 @@ fun EgeApp() {
                         practiceTitle = args.practiceTitle,
                         contentPadding = padding,
                         onBack = { navController.popBackStack() },
+                        onProblem = { problem ->
+                            navController.navigate(ProblemDetailRoute(problem.id, problem.typeId, problem.subtypeId))
+                        },
                         onFinish = {
                             // После завершения — popBackStack() возвращает на Detail
                             // (которая перезагрузит result через LaunchedEffect).

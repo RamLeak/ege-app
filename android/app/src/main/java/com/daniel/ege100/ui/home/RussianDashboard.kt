@@ -33,26 +33,28 @@ internal fun RussianDashboard(
     onResume: (com.daniel.ege100.data.LastRussianProblem) -> Unit,
     onRules: () -> Unit,
     onMistakeQuiz: () -> Unit,
+    onPractice: (String, List<Long>) -> Unit,
 ) {
     val context = LocalContext.current
     val lastProblem by remember(context) { com.daniel.ege100.data.UserStatsStore.lastRussianProblemFlow(context) }
         .collectAsState(initial = null)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var today by remember { mutableStateOf<DailyPlan?>(null) }
     val settings by remember(context) { com.daniel.ege100.data.AppSettingsStore.settingsFlow(context) }
         .collectAsState(initial = com.daniel.ege100.data.AppSettings())
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     val goal = settings.practiceGoal
+    var practice by remember { mutableStateOf<RussianPracticePlan?>(null) }
     var due by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(lifecycle, goal) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val (history, midnight) = practiceWindow(context)
-            today = plan(history, midnight, goal, extraTypes = true)
+            val midnight = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault())
+                .toInstant().toEpochMilli()
             due = SrsRepository.countDueToday(context)
+            practice = russianPracticePlan(context, midnight)
         }
     }
-    val done = today?.done?.coerceAtMost(goal) ?: 0
+    val done = practice?.freshToday?.coerceAtMost(goal) ?: 0
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(
             Modifier.fillMaxWidth().background(
@@ -86,29 +88,35 @@ internal fun RussianDashboard(
             }
             Text(when {
                 done == goal -> "План выполнен"
-                today?.extraType != null -> "Повтори №${today?.extraType}"
-                today != null && (today?.stressTarget ?: 0) * 2 < goal -> "Акцент на корни"
-                else -> "Ударения и корни"
+                practice?.scheduledSkill != null -> "Проверка правила"
+                else -> "Подготовка на сегодня"
             }, fontSize = 25.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, color = Color.White)
             Text(when {
                 done == goal -> "Можно закончить на сегодня или собрать ещё один квиз."
                 done > 0 -> "Осталось ответить на ${goal - done} из $goal"
-                today == null -> "Подбираем слова…"
-                today?.extraType != null -> "Ударения, корни и слабая тема · Сначала ошибки"
-                else -> "Ударения и корни · Сначала ошибки"
+                practice == null -> "Подбираем тренировку…"
+                else -> practice?.title.orEmpty()
             }, color = Color(0xFFE2E6FF), fontSize = 15.sp)
-            today?.reviewed?.takeIf { it > 0 }?.let {
-                Text("Исправлено в повторении квизов · $it", color = Color(0xFFE2E6FF), fontSize = 14.sp)
+            practice?.let {
+                Text("С первой попытки · ${it.freshCorrectToday}/${it.freshToday}    Повторено · ${it.repeatsToday}",
+                    color = Color(0xFFE2E6FF), fontSize = 14.sp)
             }
             Button(
-                onClick = { onQuiz(if (done == goal) 4 else 0) },
-                enabled = today != null,
+                onClick = {
+                    val session = practice
+                    if (session == null) return@Button
+                    val focusOnWords = session.scheduledSkill == null && session.freshToday > 0 &&
+                        session.wordPracticeToday * 2 < session.freshToday
+                    if (!focusOnWords && session.problems.isNotEmpty()) onPractice(session.title, session.problems)
+                    else onQuiz(0)
+                },
+                enabled = practice != null,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
                 shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF303291))
             ) {
                 Text(when (done) {
-                    0 -> "Начать тренировку"
+                    0 -> if (practice?.scheduledSkill != null) "Проверить правило" else "Начать тренировку"
                     goal -> "Собрать новый квиз"
                     else -> "Продолжить"
                 }, fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -129,6 +137,11 @@ internal fun RussianDashboard(
             title = "Квизы по ошибкам",
             subtitle = "До 5 заданий по одной теме",
             onClick = onMistakeQuiz,
+        )
+        com.daniel.ege100.ui.common.AppleListRow(
+            title = "Тренировка слов",
+            subtitle = "Ударения, словарные слова и корни",
+            onClick = { onQuiz(0) },
         )
         Text("Собрать квиз", color = Label, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         TopicRow("04", "Ударения", "По частям речи", SystemBlueTint, SystemBlue) { onQuiz(4) }

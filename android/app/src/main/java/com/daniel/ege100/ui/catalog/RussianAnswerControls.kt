@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.sp
 import com.daniel.ege100.data.LetterGap
 import com.daniel.ege100.data.LetterTask
 import com.daniel.ege100.data.RussianAnswerFormat
+import com.daniel.ege100.data.parsePositions
+import com.daniel.ege100.data.togglePosition
 import com.daniel.ege100.data.assignMatch
 import com.daniel.ege100.data.toggleAnswerNumber
 import com.daniel.ege100.ui.html.HtmlRenderer
@@ -55,10 +57,15 @@ internal fun RussianAnswerControls(
             }
         }
         Text("Выбери номер для ${format.matching[selectedColumn]}", color = Label)
-    } else if (format.numbers.isNotEmpty()) {
+    } else if (format.hasNumbers) {
         Text("Выбери номера ответа", color = Label)
     }
+    val selectedPositions = parsePositions(answer, format.extendedNumbers).orEmpty()
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        format.extendedNumbers.forEach { number ->
+            FilterChip(number in selectedPositions, { onAnswer(togglePosition(answer, format.extendedNumbers, number)) },
+                { Text(number.toString()) }, enabled = enabled)
+        }
         format.numbers.forEach { number ->
             val isMatch = format.matching.isNotEmpty()
             val selected = if (isMatch) matches[selectedColumn] == number else number in answer

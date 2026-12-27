@@ -116,9 +116,14 @@ object SubtypeStatsRepository {
         if (pool.isEmpty()) return emptyList()
 
         val ids = mutableListOf<Long>()
+        val passages = RussianPassages.load(context).byProblem
         for (sub in pool) {
-            val probs = dao.getRandomProblemsInSubtype(sub.subtypeId, 4)
-            ids.addAll(probs.map { it.id })
+            val type = dao.getType(sub.typeId)
+            val linkedText = type != null && dao.getSubject(type.subjectId)?.slug == "rus" && RussianPassages.required(type.number)
+            val picked = if (linkedText) {
+                dao.getProblemIdsBySubtype(sub.subtypeId).filter { it in passages }.shuffled().take(4)
+            } else dao.getRandomProblemsInSubtype(sub.subtypeId, 4).map { it.id }
+            ids.addAll(picked)
             if (ids.size >= 10) break
         }
         return ids.take(10)

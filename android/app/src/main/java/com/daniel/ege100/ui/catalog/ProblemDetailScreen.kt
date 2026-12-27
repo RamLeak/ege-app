@@ -60,6 +60,9 @@ import com.daniel.ege100.data.review
 import com.daniel.ege100.data.isRussianNumberSet
 import com.daniel.ege100.data.toggleAnswerNumber
 import com.daniel.ege100.data.AnswerChecker
+import com.daniel.ege100.data.RussianErrorBreakdown
+import com.daniel.ege100.data.restoreRule
+import com.daniel.ege100.data.RussianPositionFeedback
 import com.daniel.ege100.data.AttemptLogEntity
 import com.daniel.ege100.data.CatalogDao
 import com.daniel.ege100.data.EgeDatabase
@@ -142,6 +145,9 @@ internal data class ProblemUiState(
     val hasNextUnsolved: Boolean = false,
     val saving: Boolean = false,
     val saveFailed: Boolean = false,
+    val passage: com.daniel.ege100.data.RussianPassage? = null,
+    val essayChecks: Set<Int> = emptySet(),
+    val positionFeedback: List<RussianPositionFeedback> = emptyList(),
 )
 
 internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) {
@@ -236,6 +242,10 @@ internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) 
                 rule = rule,
                 fromErrors = fromErrors,
                 openedAtMs = System.currentTimeMillis(),
+                essayChecks = draft?.essayChecks.orEmpty(),
+                passage = if (subject?.slug == "rus" && type != null &&
+                    com.daniel.ege100.data.RussianPassages.required(type.number)
+                ) com.daniel.ege100.data.RussianPassages.load(getApplication()).byProblem[problem.id] else null,
             )
             if (subject?.slug == "rus" && !fromErrors) {
                 UserStatsStore.rememberRussianProblem(getApplication(),
@@ -262,12 +272,19 @@ internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) 
         saveDraft(cur.copy(matches = value, userAnswer = value.takeUnless { '_' in it }.orEmpty()))
     }
 
+    fun toggleEssayCheck(index: Int) {
+        val cur = _state.value
+        val checks = cur.essayChecks
+        saveDraft(cur.copy(essayChecks = if (index in checks) checks - index else checks + index))
+    }
+
     private fun saveDraft(state: ProblemUiState) {
         _state.value = state
         val id = state.problem?.id ?: return
         if (state.subject?.slug == "rus") {
             ProblemDraftStore.save(getApplication(), id, ProblemDraft(
                 state.userAnswer, state.letters, state.selectedWord, state.matches, System.currentTimeMillis(),
+                state.essayChecks,
             ))
         }
     }
@@ -331,7 +348,8 @@ internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) 
         val correctionMatches = wrongWord == null || cur.selectedWord == null || wrongWord == cur.selectedWord
         val correct = correctionMatches && AnswerChecker.isCorrect(typed, expected, cur.problem.answerFormat,
             orderedDigits = cur.subject?.slug == "rus" && cur.type?.number in setOf(8, 22),
-            numberedChoices = cur.subject?.slug == "rus" && isRussianNumberSet(cur.type?.number, expected))
+            numberedChoices = cur.subject?.slug == "rus" && isRussianNumberSet(cur.type?.number, expected),
+            choicePositions = cur.answerControls.extendedNumbers)
         // Keep the result of the first attempt and record a subsequent successful correction.
         // Phase 4 Stage P4-D2 part Г (Convention #67) — breadcrumb для crash report.
         com.daniel.ege100.data.BreadcrumbLog.add(
@@ -340,6 +358,9 @@ internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) 
         _state.value = cur.copy(
             checkResult = if (correct) CheckResult.Correct else CheckResult.Wrong(expected),
             solved = cur.solved || correct,
+            positionFeedback = if (!correct && cur.subject?.slug == "rus") {
+                RussianErrorBreakdown.feedback(cur.problem.id, typed, expected, cur.answerControls)
+            } else emptyList(),
         )
         if (!correct) openSolution()
         if (isFirstCheck || (correct && cur.checkResult != CheckResult.Correct)) recordAttempt(cur, correct)
@@ -418,6 +439,13 @@ internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) 
         }
     }
 
+    suspend fun newRuleExamples(id: Long, feedback: List<RussianPositionFeedback>): Pair<String, List<Long>>? {
+        val skill = RussianErrorBreakdown.missedSkills(id, feedback).firstOrNull() ?: return null
+        val seen = attemptLogDao.attemptedRussianProblemIds().toHashSet()
+        val fresh = RussianErrorBreakdown.examples(skill).filter { it != id && it !in seen }.take(2)
+        return if (fresh.isEmpty()) null else skill.title to fresh
+    }
+
     fun toggleSolution() {
         if (_state.value.isSolutionExpanded) _state.value = _state.value.copy(isSolutionExpanded = false)
         else openSolution()
@@ -428,7 +456,7 @@ internal class ProblemDetailViewModel(app: Application) : AndroidViewModel(app) 
         val id = cur.problem?.id ?: return
         _state.value = cur.copy(isSolutionExpanded = true)
         if (cur.solution == null) viewModelScope.launch {
-            val solution = dao.getSolution(id)
+            val solution = dao.getSolution(id)?.restoreRule(getApplication())
             val latest = _state.value
             if (latest.problem?.id == id && !latest.loading) _state.value = latest.copy(solution = solution)
         }
@@ -472,6 +500,7 @@ internal fun ProblemDetailScreen(
     fromErrors: Boolean = false,
     unsolvedOnly: Boolean = false,
     onOpenAiSettings: () -> Unit = {},
+    onPractice: (String, List<Long>) -> Unit = { _, _ -> },
     vm: ProblemDetailViewModel = viewModel(),
 ) {
     LaunchedEffect(problemId, typeId, subtypeId, fromErrors, unsolvedOnly) {
@@ -483,6 +512,7 @@ internal fun ProblemDetailScreen(
     var showAi by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val currentPid = st.problem?.id
+    var showBreakdown by remember(currentPid) { mutableStateOf(false) }
     val isFavorite by remember(currentPid) {
         if (currentPid != null) FavoritesStore.isFavorite(context, currentPid)
         else kotlinx.coroutines.flow.flowOf(false)
@@ -504,7 +534,7 @@ internal fun ProblemDetailScreen(
     var hintsLocallyDismissed by remember { mutableStateOf(false) }
     val showHints = !appSettings.swipeHintsShown && !hintsLocallyDismissed
 
-    val pinAnswer = st.subject?.slug == "rus" && st.answerControls.numbers.isNotEmpty() &&
+    val pinAnswer = st.subject?.slug == "rus" && st.answerControls.hasNumbers &&
         !st.problem?.answer.isNullOrBlank()
     Scaffold(
         modifier = if (pinAnswer) Modifier.imePadding() else Modifier,
@@ -537,10 +567,19 @@ internal fun ProblemDetailScreen(
                         st.answerControls, st.userAnswer, st.matches,
                         status = when (st.checkResult) {
                             CheckResult.Correct -> "Верно"
-                            is CheckResult.Wrong -> "Неверно"
+                            is CheckResult.Wrong -> "Ответ — ${(st.checkResult as CheckResult.Wrong).expected}"
                             else -> null
                         },
-                    ) { ProblemCheckButton(st, vm, pinned = true) }
+                    ) {
+                        if (st.checkResult is CheckResult.Wrong) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
+                                    ProblemCheckButton(st, vm, pinned = true)
+                                }
+                                androidx.compose.material3.TextButton(onClick = { showBreakdown = true }) { Text("Разбор") }
+                            }
+                        } else ProblemCheckButton(st, vm, pinned = true)
+                    }
                 }
                 PrevNextBar(
                     hasPrev = st.hasPrev && !st.saving,
@@ -577,6 +616,17 @@ internal fun ProblemDetailScreen(
                 )
             }
         }
+    }
+
+    if (showBreakdown && currentPid != null) {
+        val examples by androidx.compose.runtime.produceState<Pair<String, List<Long>>?>(null, currentPid, st.positionFeedback) {
+            value = vm.newRuleExamples(currentPid, st.positionFeedback)
+        }
+        RussianBreakdownDialog(
+            st.positionFeedback, st.solution?.solutionHtml, examples,
+            onDismiss = { showBreakdown = false },
+            onPractice = { title, ids -> showBreakdown = false; onPractice(title, ids) },
+        )
     }
 
     val rule = st.rule
@@ -702,10 +752,12 @@ private fun ProblemBody(
                             onToggleRow = { vm.setAnswer(toggleAnswerNumber(st.userAnswer, st.answerControls.numbers, it)) },
                         )
                     }
-                    st.subject?.slug == "rus" && type != null -> RussianProblemStatement(
-                        problem.statementHtml, type, st.answerControls, st.userAnswer, vm::setAnswer,
-                        enabled, st.selectedWord, vm::selectWord, st.matches, vm::setMatches, 18,
-                    )
+                    st.subject?.slug == "rus" && type != null -> RussianReading(problem, type, st.passage) {
+                        RussianProblemStatement(
+                            problem.statementHtml, type, st.answerControls, st.userAnswer, vm::setAnswer,
+                            enabled, st.selectedWord, vm::selectWord, st.matches, vm::setMatches, 18,
+                        )
+                    }
                     else -> HtmlRenderer(html = problem.statementHtml, baseFontSizeSp = 18)
                 }
             }
@@ -766,6 +818,14 @@ private fun ProblemBody(
                         )
                     }
                 }
+            }
+        } else if (st.subject?.slug == "rus" && st.type?.number == 27) {
+            item("essay_$keyForReset") {
+                RussianEssay(st.userAnswer, st.essayChecks, vm::setAnswer, vm::toggleEssayCheck)
+                SecondaryButton(
+                    text = if (st.isSolutionExpanded) "Скрыть пример" else "Посмотреть пример разбора",
+                    onClick = vm::toggleSolution,
+                )
             }
         } else {
             item("no_short_answer_$keyForReset") {

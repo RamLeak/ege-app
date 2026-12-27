@@ -24,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.daniel.ege100.data.EgeDatabase
+import com.daniel.ege100.data.RussianPassages
 import com.daniel.ege100.data.UserDataDatabase
 import com.daniel.ege100.ui.common.AppleListRow
 import com.daniel.ege100.ui.common.SmallTitleBar
@@ -53,14 +54,17 @@ private suspend fun loadMistakeRounds(context: Context): List<MistakeRound> = wi
     val catalog = EgeDatabase.get(context).catalogDao()
     val attempts = UserDataDatabase.get(context).attemptLogDao()
     val russian = catalog.subjectId("rus") ?: return@withContext emptyList()
+    val passages = RussianPassages.load(context).byProblem
     val missedIds = attempts.recentMistakeProblemIds()
     val byId = missedIds.chunked(400).flatMap { catalog.getReviewableProblemTypes(russian, it) }.associateBy { it.id }
     val types = catalog.getTypesBySubject(russian).filter { it.number in 1..26 }.associateBy { it.id }
     val seen = (attempts.attemptedRussianProblemIds() + missedIds).toHashSet()
     val problems = missedIds.mapNotNull(byId::get).groupBy { it.typeId }.mapNotNull { (id, mistakes) ->
         val type = types[id] ?: return@mapNotNull null
-        val missed = mistakes.map { it.id }
-        val fresh = if (missed.size < ROUND_SIZE) catalog.getReviewableProblemIds(id).filterNot { it in seen }.shuffled()
+        val needsText = RussianPassages.required(type.number)
+        val missed = mistakes.map { it.id }.filter { !needsText || it in passages }
+        if (missed.isEmpty()) return@mapNotNull null
+        val fresh = if (missed.size < ROUND_SIZE) catalog.getReviewableProblemIds(id).filter { it !in seen && (!needsText || it in passages) }.shuffled()
             else emptyList()
         val chosen = shortMistakeRound(missed, fresh)
         MistakeRound(type.title, type.number, minOf(missed.size, chosen.size), problemIds = chosen)

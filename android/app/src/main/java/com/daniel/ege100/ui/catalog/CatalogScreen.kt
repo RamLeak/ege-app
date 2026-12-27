@@ -13,6 +13,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -22,6 +24,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.daniel.ege100.data.EgeDatabase
+import com.daniel.ege100.data.MathMediaPack
+import com.daniel.ege100.data.MathMediaStatus
 import com.daniel.ege100.data.SubjectWithCount
 import com.daniel.ege100.ui.common.AppleListRow
 import com.daniel.ege100.ui.common.LargeTitleBar
@@ -63,6 +67,9 @@ fun CatalogScreen(
     vm: CatalogViewModel = viewModel(),
 ) {
     val subjects by vm.state.collectAsState()
+    val context = LocalContext.current
+    val media = remember(context) { MathMediaPack.info(context) }
+    val mediaStatus by MathMediaPack.status.collectAsState()
     Scaffold(
         topBar = { LargeTitleBar(title = "Решать") },
         containerColor = Bg,
@@ -120,6 +127,21 @@ fun CatalogScreen(
                             leadingTint = subjectTint(subj.slug),
                             onClick = { onSubjectClick(subj.id) },
                         )
+                        if (subj.slug == "mathb" && media != null) {
+                            if (mediaStatus == MathMediaStatus.Ready || MathMediaPack.installed(context, media)) {
+                                Text("Формулы и иллюстрации доступны офлайн", color = LabelSecondary,
+                                    modifier = Modifier.padding(horizontal = 12.dp))
+                            } else {
+                                val downloading = mediaStatus as? MathMediaStatus.Downloading
+                                AppleListRow(
+                                    title = if (downloading == null) "Скачать материалы по математике"
+                                        else "Загрузка · ${downloading.percent}%",
+                                    subtitle = if (mediaStatus == MathMediaStatus.Failed) "Нажми, чтобы попробовать ещё раз"
+                                        else "Формулы и иллюстрации · ${media.bytes / 1_000_000} МБ",
+                                    onClick = { MathMediaPack.fetch(context, media) },
+                                )
+                            }
+                        }
                     }
                 }
             }

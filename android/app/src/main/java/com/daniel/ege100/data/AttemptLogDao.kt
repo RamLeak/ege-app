@@ -37,6 +37,14 @@ interface AttemptLogDao {
     suspend fun russianPracticeSince(sinceMs: Long): List<QuizHistory>
 
     @Query("""
+        SELECT source, type_number AS type, is_correct AS correct, timestamp AS time, problem_id AS problemId
+        FROM attempt_log WHERE subject = 'rus' AND (problem_id IS NOT NULL OR
+            source GLOB 'rus_quiz:*' OR source GLOB 'retry:rus_quiz:*')
+        ORDER BY timestamp, id
+    """)
+    suspend fun russianPracticeHistory(): List<QuizHistory>
+
+    @Query("""
         SELECT problem_id FROM (
             SELECT a.problem_id, a.timestamp FROM attempt_log a
             WHERE a.subject = 'rus' AND a.problem_id IS NOT NULL AND a.is_correct = 0

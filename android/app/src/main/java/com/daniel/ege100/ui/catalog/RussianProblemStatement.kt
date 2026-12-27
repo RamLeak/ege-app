@@ -19,7 +19,9 @@ import com.daniel.ege100.data.matchingRowLabel
 import com.daniel.ege100.data.numberedSentence
 import com.daniel.ege100.data.positionChoiceTypes
 import com.daniel.ege100.data.positionMarker
+import com.daniel.ege100.data.parsePositions
 import com.daniel.ege100.data.positionNumber
+import com.daniel.ege100.data.togglePosition
 import com.daniel.ege100.data.rowChoiceTypes
 import com.daniel.ege100.data.rowNumber
 import com.daniel.ege100.data.sentenceNumber
@@ -49,6 +51,8 @@ internal fun RussianProblemStatement(
     fun numberChoice(number: Char, label: String) = HtmlChoice(label, number in answer, enabled) {
         onAnswer(toggleAnswerNumber(answer, format.numbers, number))
     }
+
+    val selectedPositions = parsePositions(answer, format.extendedNumbers).orEmpty()
 
     fun wordOptions(line: String): List<Pair<MatchResult, String>> =
         statementWord.findAll(line).mapNotNull { match ->
@@ -90,8 +94,16 @@ internal fun RussianProblemStatement(
         inlineChoices = { line ->
             when {
                 type in positionChoiceTypes -> positionMarker.findAll(line).mapNotNull { marker ->
-                    val number = marker.positionNumber().takeIf { it in format.numbers } ?: return@mapNotNull null
-                    marker.range to numberChoice(number, "Позиция $number")
+                    val number = marker.positionNumber()
+                    val label = "Позиция $number"
+                    val choice = when {
+                        number in format.extendedNumbers -> HtmlChoice(label, number in selectedPositions, enabled) {
+                            onAnswer(togglePosition(answer, format.extendedNumbers, number))
+                        }
+                        number < 10 && number.digitToChar() in format.numbers -> numberChoice(number.digitToChar(), label)
+                        else -> return@mapNotNull null
+                    }
+                    marker.range to choice
                 }.toList()
                 type == 21 -> {
                     val markers = numberedSentence.findAll(line).toList()
@@ -100,7 +112,7 @@ internal fun RussianProblemStatement(
                         val number = marker.sentenceNumber().takeIf { it in format.numbers }
                             ?: return@mapIndexedNotNull null
                         val end = markers.getOrNull(index + 1)?.range?.first ?: line.length
-                        (marker.range.first until end) to numberChoice(number, "Предложение $number")
+                        (marker.range.first until end) to numberChoice(number, "Предложение $number").copy(emphasize = false)
                     }
                 }
                 format.words.isNotEmpty() -> {

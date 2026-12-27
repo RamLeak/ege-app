@@ -44,6 +44,7 @@ fun HomeScreen(
     contentPadding: PaddingValues,
     onQuiz: (Int) -> Unit,
     onMistakeQuiz: () -> Unit,
+    onPractice: (String, List<Long>) -> Unit,
     onResume: (com.daniel.ege100.data.LastRussianProblem) -> Unit,
     onRules: () -> Unit,
     onRussian: (Long) -> Unit,
@@ -89,10 +90,10 @@ fun HomeScreen(
                 item("russian") {
                     RussianDashboard(onQuiz, onSrsReview, onTasks = {
                         scope.launch(Dispatchers.Main.immediate) { vm.russianSubjectId()?.let(onRussian) }
-                    }, onResume = onResume, onRules = onRules, onMistakeQuiz = onMistakeQuiz)
+                    }, onResume = onResume, onRules = onRules, onMistakeQuiz = onMistakeQuiz, onPractice = onPractice)
                 }
                 item("mock_rus") {
-                    AppleListRow("Пробный ЕГЭ", subtitle = "Русский язык", onClick = onStartMockRus)
+                    AppleListRow("Пробный ЕГЭ", subtitle = "Задания 1–26 · Можно продолжить позже", onClick = onStartMockRus)
                 }
                 item("more") {
                     AppleListRow("Прогноз и статистика", subtitle = "Оба предмета, пробники и варианты ФИПИ",

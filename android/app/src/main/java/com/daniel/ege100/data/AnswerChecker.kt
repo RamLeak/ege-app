@@ -36,6 +36,7 @@ object AnswerChecker {
         answerFormat: String?,
         orderedDigits: Boolean = false,
         numberedChoices: Boolean = false,
+        choicePositions: List<Int> = emptyList(),
     ): Boolean {
         // Phase 4 Stage P4-C2 part Г (Convention #55) — defensive guards.
         // Сигнатура расширена до `String?` — некоторые вызывающие места
@@ -47,7 +48,10 @@ object AnswerChecker {
         if (correctAnswer.isNullOrBlank()) return false
         if (userAnswer.isBlank()) return false
         return try {
-            checkImpl(userAnswer, correctAnswer, answerFormat, orderedDigits, numberedChoices)
+            if (numberedChoices && choicePositions.isNotEmpty()) {
+                val picked = parsePositions(userAnswer, choicePositions)
+                picked != null && splitVariants(correctAnswer).any { parsePositions(it, choicePositions) == picked }
+            } else checkImpl(userAnswer, correctAnswer, answerFormat, orderedDigits, numberedChoices)
         } catch (e: Throwable) {
             android.util.Log.e(
                 "AnswerChecker",
@@ -65,6 +69,7 @@ object AnswerChecker {
             val answer = userAnswer.trim().trimEnd('.')
             if (!numberedAnswer.matches(answer)) return false
             val digits = answer.filter { it in '0'..'9' }
+            if (!orderedDigits && ('0' in digits || digits.toSet().size != digits.length)) return false
             return splitVariants(correctAnswer).any { variant ->
                 val key = variant.trimEnd('.')
                 if (!numberedAnswer.matches(key)) return@any false
@@ -123,4 +128,40 @@ object AnswerChecker {
 
     private fun splitVariants(answer: String): List<String> =
         answer.split('|', ';').map { it.trim() }
+}
+
+/** For legacy compact keys, accept an unambiguous segmentation into available positions. */
+internal fun parsePositions(text: String, allowed: List<Int>): Set<Int>? {
+    val value = text.trim().trimEnd('.')
+    if (value.isEmpty() || value.length > 3 * allowed.size || !value.matches(Regex("[0-9]+(?:[ ,;]+[0-9]+)*"))) return null
+    if (value.any { !it.isDigit() }) {
+        val tokens = value.split(Regex("[ ,;]+")).map {
+            if (it.startsWith('0')) return null
+            it.toIntOrNull() ?: return null
+        }
+        return tokens.toSet().takeIf { it.size == tokens.size && allowed.containsAll(it) }
+    }
+    if (value.length > 32) return null
+    val single = value.toIntOrNull()
+    if (single != null && !value.startsWith('0') && single in allowed) return setOf(single)
+    val choices = allowed.map { it to it.toString() }
+    val answers = mutableSetOf<Set<Int>>()
+    fun visit(offset: Int, picked: Set<Int>) {
+        if (answers.size > 1) return
+        if (offset == value.length) {
+            answers.add(picked)
+            return
+        }
+        for ((number, prefix) in choices) {
+            if (number !in picked && value.startsWith(prefix, offset)) visit(offset + prefix.length, picked + number)
+        }
+    }
+    visit(0, emptySet())
+    return answers.singleOrNull()
+}
+
+internal fun togglePosition(answer: String, options: List<Int>, position: Int): String {
+    val selected = parsePositions(answer, options).orEmpty().toMutableSet()
+    if (!selected.add(position)) selected.remove(position)
+    return selected.sorted().joinToString(", ")
 }

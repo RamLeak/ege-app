@@ -10,12 +10,14 @@ internal object RussianExamScoring {
         else -> 0
     }
 
-    fun points(number: Int, answer: String, expected: String, format: String?): Int {
+    fun points(number: Int, answer: String, expected: String, format: String?,
+        choicePositions: List<Int> = emptyList(),
+    ): Int {
         return when (maxPoints(number)) {
             0 -> 0
             2 -> matchingPoints(answer, expected)
             else -> if (AnswerChecker.isCorrect(answer, expected, format,
-                    numberedChoices = isRussianNumberSet(number, expected))) 1 else 0
+                    numberedChoices = isRussianNumberSet(number, expected), choicePositions = choicePositions)) 1 else 0
         }
     }
 

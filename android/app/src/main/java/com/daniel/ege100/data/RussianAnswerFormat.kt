@@ -8,22 +8,26 @@ internal data class RussianAnswerFormat(
     val words: List<String> = emptyList(),
     val wrongWord: String? = null,
     val removal: Boolean = false,
-)
+    val extendedNumbers: List<Int> = emptyList(),
+) {
+    val hasNumbers get() = numbers.isNotEmpty() || extendedNumbers.isNotEmpty()
+}
 
 private val numberedParagraph = Regex("^\\s*\\(?([1-9З])\\s*[.)]\\s*")
 internal val numberedSentence =
     Regex("(?<![\\p{L}\\d])(?:\\(([1-9З])\\)|([1-9З])[.)](?:[\\s\\u00a0\\u202f]+|(?=\\p{Lu})))")
-internal val positionMarker = Regex("(?<!\\d)\\(?([1-9З])[\\s\\u00a0\\u202f]*\\)")
+internal val positionMarker = Regex("(?<!\\d)\\(?([1-9][0-9]?|З)[\\s\\u00a0\\u202f]*\\)")
 private val matchingLabel = Regex("^\\s*([АБВГДAB])\\s*[.)]")
 internal val rowChoiceTypes = setOf(2, 3, 4, 9, 10, 11, 12, 13, 14, 16, 21, 23, 24)
 internal val positionChoiceTypes = setOf(15, 17, 18, 19, 20)
 private val capitalWord = Regex("[А-ЯЁ]{2,}(?:-[А-ЯЁ]+)*")
 private val sentenceWord = Regex("[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*")
-private val interactiveTypes = rowChoiceTypes + positionChoiceTypes + setOf(5, 6, 7, 8, 22)
+private val interactiveTypes = rowChoiceTypes + positionChoiceTypes + setOf(5, 6, 7, 8, 22, 26)
+private val sentenceRange = Regex("(?:среди|прочитайте) (?:предложений|предложения) (\\d{1,3}) *[–—−-] *(\\d{1,3})")
 
 private fun Char.numberLabel(): Char = if (this == 'З') '3' else this
 
-internal fun MatchResult.positionNumber(): Char = groupValues[1].single().numberLabel()
+internal fun MatchResult.positionNumber(): Int = groupValues[1].replace('З', '3').toInt()
 
 internal fun MatchResult.sentenceNumber(): Char =
     groupValues[1].ifEmpty { groupValues[2] }.single().numberLabel()
@@ -42,8 +46,16 @@ internal fun matchingRowLabel(text: String): Char? =
 
 internal fun russianAnswerFormat(type: Int, html: String): RussianAnswerFormat {
     if (type !in interactiveTypes) return RussianAnswerFormat()
-    val document = Jsoup.parseBodyFragment(html)
+    val document = Jsoup.parseBodyFragment(html.replace("\u00ad", ""))
     val paragraphs = document.select("p, li").map { it.text().trim() }.filter { it.isNotBlank() }
+    if (type == 26 || type == 23 && document.text().contains("Укажите номер предложения", ignoreCase = true)) {
+        val bounds = sentenceRange.find(document.text().lowercase().replace('\u202f', ' '))
+        if (bounds != null) {
+            val (from, to) = bounds.destructured
+            val positions = (from.toInt()..to.toInt()).toList()
+            if (positions.isNotEmpty() && positions.size <= 40) return RussianAnswerFormat(extendedNumbers = positions)
+        }
+    }
     return when (type) {
         5, 7 -> RussianAnswerFormat(words = paragraphs.drop(1)
             .flatMap { capitalWord.findAll(it).map { match -> match.value }.toList() }
@@ -72,8 +84,12 @@ internal fun russianAnswerFormat(type: Int, html: String): RussianAnswerFormat {
             } else paragraphs.mapNotNull(::rowNumber)
             RussianAnswerFormat(numbers = rows.distinct().sorted().takeIf { it.size >= 2 }.orEmpty())
         }
-        in positionChoiceTypes -> RussianAnswerFormat(numbers = positionMarker.findAll(document.text())
-            .map(MatchResult::positionNumber).distinct().sorted().toList())
+        in positionChoiceTypes -> {
+            val positions = positionMarker.findAll(document.text()).map(MatchResult::positionNumber)
+                .distinct().sorted().toList()
+            if (positions.any { it > 9 }) RussianAnswerFormat(extendedNumbers = positions)
+            else RussianAnswerFormat(numbers = positions.map { it.digitToChar() })
+        }
         else -> RussianAnswerFormat()
     }
 }
