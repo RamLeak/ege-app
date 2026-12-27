@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -503,7 +504,10 @@ internal fun ProblemDetailScreen(
     var hintsLocallyDismissed by remember { mutableStateOf(false) }
     val showHints = !appSettings.swipeHintsShown && !hintsLocallyDismissed
 
+    val pinAnswer = st.subject?.slug == "rus" && st.answerControls.numbers.isNotEmpty() &&
+        !st.problem?.answer.isNullOrBlank()
     Scaffold(
+        modifier = if (pinAnswer) Modifier.imePadding() else Modifier,
         topBar = {
             LargeTitleBar(
                 title = st.type?.let { "№${it.number}" } ?: "Задача",
@@ -527,13 +531,25 @@ internal fun ProblemDetailScreen(
         },
         containerColor = Bg,
         bottomBar = {
-            PrevNextBar(
-                hasPrev = st.hasPrev && !st.saving,
-                hasNext = st.hasNext && !st.saving,
-                onPrev = { vm.goPrev() },
-                onNext = { vm.goNext() },
-                contentPadding = contentPadding,
-            )
+            Column {
+                if (pinAnswer && !st.loading) {
+                    PinnedAnswerBar(
+                        st.answerControls, st.userAnswer, st.matches,
+                        status = when (st.checkResult) {
+                            CheckResult.Correct -> "Верно"
+                            is CheckResult.Wrong -> "Неверно"
+                            else -> null
+                        },
+                    ) { ProblemCheckButton(st, vm, pinned = true) }
+                }
+                PrevNextBar(
+                    hasPrev = st.hasPrev && !st.saving,
+                    hasNext = st.hasNext && !st.saving,
+                    onPrev = { vm.goPrev() },
+                    onNext = { vm.goNext() },
+                    contentPadding = contentPadding,
+                )
+            }
         },
     ) { inner ->
         Box(
@@ -555,6 +571,7 @@ internal fun ProblemDetailScreen(
                 else -> ProblemBody(
                     st = st,
                     vm = vm,
+                    pinAnswer = pinAnswer,
                     onRuleClick = { showRule = true },
                     onAiClick = { showAi = true },
                 )
@@ -624,9 +641,30 @@ private fun stripHtmlForAi(html: String): String {
 }
 
 @Composable
+private fun ProblemCheckButton(st: ProblemUiState, vm: ProblemDetailViewModel, pinned: Boolean = false) {
+    val isCorrect = st.checkResult == CheckResult.Correct
+    if (pinned && st.saveFailed) Text("Не удалось сохранить ответ. Попробуй ещё раз.", color = SystemRed)
+    PrimaryButton(
+        text = when {
+            isCorrect && st.hasNextUnsolved -> "Следующее нерешённое"
+            isCorrect -> "Готово"
+            !pinned && st.userAnswer.isBlank() -> "Показать решение"
+            else -> "Проверить"
+        },
+        onClick = { if (isCorrect) vm.nextUnsolved() else vm.check() },
+        enabled = !st.saving && when {
+            isCorrect -> st.hasNextUnsolved
+            pinned -> st.userAnswer.isNotBlank()
+            else -> true
+        },
+    )
+}
+
+@Composable
 private fun ProblemBody(
     st: ProblemUiState,
     vm: ProblemDetailViewModel,
+    pinAnswer: Boolean,
     onRuleClick: () -> Unit,
     onAiClick: () -> Unit,
 ) {
@@ -708,27 +746,8 @@ private fun ProblemBody(
                             modifier = Modifier.offset(y = (-8).dp),
                         )
                     }
-                    if (st.saveFailed) Text("Не удалось сохранить ответ. Попробуй ещё раз.", color = SystemRed)
-                    // Phase 4 Stage P4-C part Г2 (Convention #52) — при CORRECT
-                    // кнопка «Проверить» заменяется на «Далее →» в той же
-                    // позиции. Палец не двигается. При WRONG / Idle —
-                    // остаётся «Проверить» (повторный клик допустим).
-                    PrimaryButton(
-                        text = when {
-                            isCorrect && st.hasNextUnsolved -> "Следующее нерешённое"
-                            isCorrect -> "Готово"
-                            st.userAnswer.isBlank() -> "Показать решение"
-                            else -> "Проверить"
-                        },
-                        onClick = {
-                            if (isCorrect) {
-                                if (st.hasNextUnsolved) vm.nextUnsolved()
-                            } else {
-                                vm.check()
-                            }
-                        },
-                        enabled = !st.saving && (!isCorrect || st.hasNextUnsolved),
-                    )
+                    if (!pinAnswer && st.saveFailed) Text("Не удалось сохранить ответ. Попробуй ещё раз.", color = SystemRed)
+                    if (!pinAnswer) ProblemCheckButton(st, vm)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         SecondaryButton(
                             text = "📋 Правило",

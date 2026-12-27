@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
 fun HomeScreen(
     contentPadding: PaddingValues,
     onQuiz: (Int) -> Unit,
+    onMistakeQuiz: () -> Unit,
     onResume: (com.daniel.ege100.data.LastRussianProblem) -> Unit,
     onRules: () -> Unit,
     onRussian: (Long) -> Unit,
@@ -88,7 +89,7 @@ fun HomeScreen(
                 item("russian") {
                     RussianDashboard(onQuiz, onSrsReview, onTasks = {
                         scope.launch(Dispatchers.Main.immediate) { vm.russianSubjectId()?.let(onRussian) }
-                    }, onResume = onResume, onRules = onRules)
+                    }, onResume = onResume, onRules = onRules, onMistakeQuiz = onMistakeQuiz)
                 }
                 item("mock_rus") {
                     AppleListRow("Пробный ЕГЭ", subtitle = "Русский язык", onClick = onStartMockRus)

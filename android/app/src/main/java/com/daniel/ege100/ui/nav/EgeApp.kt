@@ -241,6 +241,7 @@ fun EgeApp() {
                     onFipiVariants = { navController.navigate(FipiVariantsRoute) },
                     onSrsReview = { navController.navigate(SrsReviewRoute) },
                     onQuiz = { navController.navigate(RussianQuizRoute(it)) },
+                    onMistakeQuiz = { navController.navigate(MistakeQuizPickerRoute) },
                     onResume = { p -> navController.navigate(ProblemDetailRoute(p.id, p.typeId, p.subtypeId, unsolvedOnly = p.unsolvedOnly)) },
                     onRules = { navController.navigate(RussianRulesRoute) },
                     onRussian = { navController.navigate(TypesRoute(it)) },
@@ -250,10 +251,27 @@ fun EgeApp() {
                 com.daniel.ege100.ui.catalog.RussianRulesScreen(padding) { navController.popBackStack() }
             }
             composable<RussianQuizRoute> { entry ->
+                val args = entry.toRoute<RussianQuizRoute>()
                 com.daniel.ege100.ui.quiz.QuizScreen(
-                    type = entry.toRoute<RussianQuizRoute>().type,
+                    type = args.type,
+                    mistakeKeys = args.mistakeKeys?.lines(),
                     padding = PaddingValues(),
                     exit = { navController.popBackStack() },
+                )
+            }
+            composable<MistakeQuizPickerRoute> {
+                com.daniel.ege100.ui.quiz.MistakeQuizPicker(
+                    contentPadding = padding,
+                    onBack = { navController.popBackStack() },
+                    onProblems = { title, ids ->
+                        navController.navigate(MockExamRunnerRoute(
+                            planIndex = -1, subject = "rus",
+                            practiceIdsCsv = ids.joinToString(","), practiceTitle = title,
+                        ))
+                    },
+                    onWords = { type, keys ->
+                        navController.navigate(RussianQuizRoute(type, keys.joinToString("\n")))
+                    },
                 )
             }
             composable<SrsReviewRoute> {
@@ -494,6 +512,8 @@ fun EgeApp() {
                         planIndex = args.planIndex,
                         subject = args.subject,
                         fipiVariantId = args.fipiVariantId,
+                        practiceIds = args.practiceIdsCsv?.split(',')?.mapNotNull { it.toLongOrNull() },
+                        practiceTitle = args.practiceTitle,
                         contentPadding = padding,
                         onBack = { navController.popBackStack() },
                         onFinish = {

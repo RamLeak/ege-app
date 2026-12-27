@@ -108,6 +108,8 @@ data class MockExamRunnerRoute(
     val planIndex: Int,
     val subject: String = "math",
     val fipiVariantId: String? = null,
+    val practiceIdsCsv: String? = null,
+    val practiceTitle: String? = null,
 )
 
 /**
@@ -200,7 +202,10 @@ object SrsReviewRoute
 
 /** 0 opens the daily round, 4 and 9 preselect the corresponding topics. */
 @Serializable
-data class RussianQuizRoute(val type: Int)
+data class RussianQuizRoute(val type: Int, val mistakeKeys: String? = null)
+
+@Serializable
+object MistakeQuizPickerRoute
 
 @Serializable
 object RussianRulesRoute

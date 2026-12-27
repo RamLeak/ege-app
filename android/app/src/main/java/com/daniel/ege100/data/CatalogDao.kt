@@ -220,7 +220,20 @@ interface CatalogDao {
     @Query("SELECT id FROM problems WHERE type_id = :typeId")
     suspend fun getProblemIdsByType(typeId: Long): List<Long>
 
+    @Query("""
+        SELECT id, type_id AS typeId FROM problems WHERE subject_id = :subjectId
+        AND id IN (:ids) AND answer IS NOT NULL AND TRIM(answer) != ''
+    """)
+    suspend fun getReviewableProblemTypes(subjectId: Long, ids: List<Long>): List<ReviewableProblem>
+
+    @Query("""
+        SELECT id FROM problems WHERE type_id = :typeId AND answer IS NOT NULL AND TRIM(answer) != ''
+    """)
+    suspend fun getReviewableProblemIds(typeId: Long): List<Long>
+
     /** Аналог для подвида (для SubtypesScreen прогресс-бары). */
     @Query("SELECT id FROM problems WHERE subtype_id = :subtypeId")
     suspend fun getProblemIdsBySubtype(subtypeId: Long): List<Long>
 }
+
+data class ReviewableProblem(val id: Long, val typeId: Long)

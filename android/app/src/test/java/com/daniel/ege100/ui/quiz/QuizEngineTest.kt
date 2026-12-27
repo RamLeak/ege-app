@@ -80,4 +80,11 @@ class QuizEngineTest {
         assertEquals(2, plan(history, 10).done)
         assertEquals(1, plan(history, 10).reviewed)
     }
+    @Test
+    fun shortRoundsPrioritizeDistinctMistakesAndUseOnlyAvailableExamples() {
+        assertEquals(listOf(3, 5, 1, 2, 4),
+            shortMistakeRound(listOf(3, 3, 5), listOf(5, 1, 2, 4, 6)))
+        assertEquals(listOf(4, 1), shortMistakeRound(listOf(4), listOf(1)))
+        assertEquals(emptyList<Int>(), shortMistakeRound(emptyList(), listOf(1, 2, 3)))
+    }
 }

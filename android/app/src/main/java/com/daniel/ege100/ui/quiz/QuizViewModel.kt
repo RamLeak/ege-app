@@ -53,7 +53,7 @@ internal fun quizBank(categories: List<AccentCategory>, blanks: List<WordBlank>)
     }
 }
 
-private object QuizBank {
+internal object QuizBank {
     private val lock = kotlinx.coroutines.sync.Mutex()
     private var cached: List<QuizWord>? = null
 
@@ -143,7 +143,7 @@ internal class QuizViewModel(app: Application) : AndroidViewModel(app) {
     private var started = 0L
     private var retry = false
 
-    fun initialize(daily: Boolean) {
+    fun initialize(daily: Boolean, mistakeKeys: List<String>? = null) {
         if (initialized) return
         error = null
         initialized = true
@@ -152,7 +152,10 @@ internal class QuizViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val words = QuizBank.load(ctx)
                 check(words.isNotEmpty())
-                if (daily) {
+                if (mistakeKeys != null) {
+                    val byKey = words.associateBy { it.key }
+                    start(mistakeKeys.mapNotNull(byKey::get), false, repeatErrors = true)
+                } else if (daily) {
                     val (history, midnight) = practiceWindow(ctx)
                     val accents = AccentErrorsStore.snapshot(ctx)
                     val gaps = WordBlankErrorsStore.getAll(ctx)[9].orEmpty()

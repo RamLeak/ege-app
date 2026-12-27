@@ -32,6 +32,7 @@ internal fun RussianDashboard(
     onQuiz: (Int) -> Unit, onReview: () -> Unit, onTasks: () -> Unit,
     onResume: (com.daniel.ege100.data.LastRussianProblem) -> Unit,
     onRules: () -> Unit,
+    onMistakeQuiz: () -> Unit,
 ) {
     val context = LocalContext.current
     val lastProblem by remember(context) { com.daniel.ege100.data.UserStatsStore.lastRussianProblemFlow(context) }
@@ -124,6 +125,11 @@ internal fun RussianDashboard(
             }
             Shortcut("Правила", "Справочник по русскому", Modifier.weight(1f), onRules)
         }
+        com.daniel.ege100.ui.common.AppleListRow(
+            title = "Квизы по ошибкам",
+            subtitle = "До 5 заданий по одной теме",
+            onClick = onMistakeQuiz,
+        )
         Text("Собрать квиз", color = Label, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         TopicRow("04", "Ударения", "По частям речи", SystemBlueTint, SystemBlue) { onQuiz(4) }
         TopicRow("05", "Паронимы", "Задание №5", SystemBlueTint, SystemBlue) { onQuiz(5) }

@@ -247,15 +247,22 @@ private fun Results(vm: QuizViewModel, exit: () -> Unit) {
 }
 
 @Composable
-internal fun QuizScreen(type: Int, padding: PaddingValues, exit: () -> Unit, vm: QuizViewModel = viewModel()) {
+internal fun QuizScreen(
+    type: Int,
+    padding: PaddingValues,
+    exit: () -> Unit,
+    vm: QuizViewModel = viewModel(),
+    mistakeKeys: List<String>? = null,
+) {
     val daily = type == 0
-    LaunchedEffect(Unit) { vm.initialize(daily) }
+    LaunchedEffect(Unit) { vm.initialize(daily, mistakeKeys) }
     val q = vm.current
     var confirm by remember { mutableStateOf(false) }
     val leave = { if (!vm.saving) { if (q != null) confirm = true else exit() } }
     BackHandler { leave() }
     Scaffold(containerColor = Bg, topBar = {
         SmallTitleBar(title = when {
+            q != null && mistakeKeys != null -> "Квиз по ошибкам"
             q != null && daily -> "План на день"
             q != null -> if (vm.exam) "Контрольная" else "Тренировка"
             vm.round.isNotEmpty() -> "Результат"
@@ -266,7 +273,9 @@ internal fun QuizScreen(type: Int, padding: PaddingValues, exit: () -> Unit, vm:
             vm.error?.let { Text(it, color = SystemRed, modifier = Modifier.padding(16.dp)) }
             when {
                 vm.bank.isEmpty() -> if (vm.error == null) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
-                    else QuizAction("Повторить") { vm.initialize(daily) }
+                    else QuizAction("Повторить") { vm.initialize(daily, mistakeKeys) }
+                vm.round.isEmpty() && mistakeKeys != null ->
+                    Text("Эти слова больше не доступны", color = LabelSecondary, modifier = Modifier.padding(20.dp))
                 vm.round.isEmpty() -> Builder(vm, type)
                 q != null -> key(q.key) { Question(vm, q) }
                 else -> Results(vm, exit)

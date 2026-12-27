@@ -36,6 +36,37 @@ interface AttemptLogDao {
     """)
     suspend fun russianPracticeSince(sinceMs: Long): List<QuizHistory>
 
+    @Query("""
+        SELECT problem_id FROM (
+            SELECT a.problem_id, a.timestamp FROM attempt_log a
+            WHERE a.subject = 'rus' AND a.problem_id IS NOT NULL AND a.is_correct = 0
+            AND NOT EXISTS (
+                SELECT 1 FROM attempt_log newer
+                WHERE newer.problem_id = a.problem_id AND newer.subject = 'rus'
+                AND (newer.timestamp > a.timestamp OR (newer.timestamp = a.timestamp AND newer.id > a.id))
+            )
+            UNION ALL
+            SELECT e.problem_id, e.timestamp FROM error_log e
+            WHERE e.is_resolved = 0 AND NOT EXISTS (
+                SELECT 1 FROM attempt_log a
+                WHERE a.problem_id = e.problem_id AND a.is_correct = 1 AND a.timestamp >= e.timestamp
+            )
+        )
+        GROUP BY problem_id ORDER BY MAX(timestamp) DESC, problem_id
+    """)
+    suspend fun recentMistakeProblemIds(): List<Long>
+
+    @Query("SELECT DISTINCT problem_id FROM attempt_log WHERE subject = 'rus' AND problem_id IS NOT NULL")
+    suspend fun attemptedRussianProblemIds(): List<Long>
+
+    @Query("""
+        SELECT source, type_number AS type, is_correct AS correct, timestamp AS time, problem_id AS problemId
+        FROM attempt_log WHERE subject = 'rus' AND problem_id IS NULL
+        AND (source GLOB 'rus_quiz:*' OR source GLOB 'retry:rus_quiz:*')
+        ORDER BY timestamp DESC, id DESC
+    """)
+    suspend fun russianWordQuizHistory(): List<QuizHistory>
+
     @Insert
     suspend fun insert(attempt: AttemptLogEntity): Long
 

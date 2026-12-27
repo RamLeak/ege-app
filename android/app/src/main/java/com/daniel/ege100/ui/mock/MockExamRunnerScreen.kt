@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import com.daniel.ege100.ui.common.SmoothLazyColumn
@@ -51,10 +52,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.room.withTransaction
 import com.daniel.ege100.data.AnswerChecker
 import com.daniel.ege100.data.AttemptLogEntity
 import com.daniel.ege100.data.CatalogDao
 import com.daniel.ege100.data.EgeDatabase
+import com.daniel.ege100.data.ErrorLogEntity
 import com.daniel.ege100.data.FipiVariantsRepository
 import com.daniel.ege100.data.FipiVariant
 import com.daniel.ege100.data.FipiTask
@@ -65,6 +68,7 @@ import com.daniel.ege100.data.MockExamSchedule
 import com.daniel.ege100.data.RussianExamScoring
 import com.daniel.ege100.data.toggleAnswerNumber
 import com.daniel.ege100.ui.catalog.LetterTaskContent
+import com.daniel.ege100.ui.catalog.PinnedAnswerBar
 import com.daniel.ege100.ui.catalog.RussianAnswerControls
 import com.daniel.ege100.ui.catalog.RussianProblemStatement
 import com.daniel.ege100.data.ProblemEntity
@@ -85,6 +89,9 @@ import com.daniel.ege100.ui.theme.SystemGreen
 import com.daniel.ege100.ui.theme.SystemGreenTint
 import com.daniel.ege100.ui.theme.SystemRed
 import com.daniel.ege100.ui.theme.SystemRedTint
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -129,6 +136,7 @@ internal data class MockExamRunnerUi(
     val problems: List<MockProblem> = emptyList(),
     val currentIndex: Int = 0,
     val userAnswer: String = "",
+    val selectedWord: String? = null,
     val verdict: MockVerdict = MockVerdict.None,
     val correct: Int = 0,
     val total: Int = 0,
@@ -137,6 +145,9 @@ internal data class MockExamRunnerUi(
     val displayTitle: String = "Пробник",
     val answers: List<ExamAnswer> = emptyList(),
     val startElapsedMs: Long = 0L,
+    val mistakeQuiz: Boolean = false,
+    val saving: Boolean = false,
+    val saveFailed: Boolean = false,
 ) {
     val partOneScore get() = answers.sumOf { it.points }
     val partOneMax get() = problems.sumOf { RussianExamScoring.maxPoints(it.typeNumber) }
@@ -164,24 +175,42 @@ internal class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app)
     private var subjectKey: String = "math"
     private var fipiVariantId: String? = null
 
-    fun start(planIndex: Int, subject: String, fipiVariantId: String?) {
+    private var practiceIds: List<Long>? = null
+
+    fun start(
+        planIndex: Int, subject: String, fipiVariantId: String?,
+        practiceIds: List<Long>? = null, practiceTitle: String? = null,
+    ) {
         if (this.planIndex == planIndex &&
             this.subjectKey == subject &&
             this.fipiVariantId == fipiVariantId &&
+            this.practiceIds == practiceIds &&
             _state.value.problems.isNotEmpty()
         ) return
         this.planIndex = planIndex
         this.subjectKey = subject
         this.fipiVariantId = fipiVariantId
+        this.practiceIds = practiceIds
         viewModelScope.launch {
             val ctx = getApplication<Application>()
-            val profile = UserProfileStore.snapshot(ctx)
             val plan = if (planIndex >= 0) {
-                MockExamSchedule.getSchedule(ctx, profile.examDateParsed)
+                MockExamSchedule.getSchedule(ctx, UserProfileStore.snapshot(ctx).examDateParsed)
                     .firstOrNull { it.index == planIndex }
             } else null
 
-            val (problems, variant, title) = if (fipiVariantId != null) {
+            val (problems, variant, title) = if (practiceIds != null) {
+                val russian = catalogDao.subjectId("rus")
+                val ids = practiceIds.distinct().take(5)
+                val problems = catalogDao.getProblemsByIds(ids).associateBy { it.id }
+                val round = ids.mapNotNull { id ->
+                    val problem = problems[id]?.takeIf { it.subjectId == russian && !it.answer.isNullOrBlank() }
+                        ?: return@mapNotNull null
+                    val type = catalogDao.getType(problem.typeId)?.number?.takeIf { it in 1..26 }
+                        ?: return@mapNotNull null
+                    MockProblem(problem, type)
+                }
+                Triple(round, null, practiceTitle ?: "Квиз по ошибкам")
+            } else if (fipiVariantId != null) {
                 val v = FipiVariantsRepository.getVariant(ctx, fipiVariantId)
                 val tasks = v?.tasks.orEmpty().sortedBy { it.position }
                 val resolved = tasks.mapNotNull { resolveFipiTask(it) }
@@ -208,6 +237,7 @@ internal class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app)
                 } else problems,
                 displayTitle = title,
                 startElapsedMs = android.os.SystemClock.elapsedRealtime(),
+                mistakeQuiz = practiceIds != null,
             )
         }
     }
@@ -235,14 +265,19 @@ internal class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app)
     }
 
     fun setAnswer(v: String) {
-        if (_state.value.verdict is MockVerdict.None) {
+        if (_state.value.verdict is MockVerdict.None && !_state.value.saving) {
             _state.value = _state.value.copy(userAnswer = v)
         }
     }
 
+    fun selectWord(word: String) {
+        val cur = _state.value
+        if (cur.verdict == MockVerdict.None && !cur.saving) _state.value = cur.copy(selectedWord = word)
+    }
+
     fun check() {
         val cur = _state.value
-        if (cur.verdict !is MockVerdict.None) return
+        if (cur.verdict !is MockVerdict.None || cur.saving) return
         val current = cur.problems.getOrNull(cur.currentIndex) ?: return
         val typed = cur.userAnswer.trim()
         if (typed.isBlank() && cur.subject != "rus") return
@@ -250,8 +285,10 @@ internal class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app)
         val format = current.problem.answerFormat
         val number = current.typeNumber
         val result = if (cur.subject == "rus") {
-            ExamAnswer(number, typed, expected, RussianExamScoring.points(number, typed, expected, format),
-                RussianExamScoring.maxPoints(number))
+            val target = current.controls.wrongWord
+            val wrongSelection = cur.mistakeQuiz && target != null && cur.selectedWord != null && cur.selectedWord != target
+            val points = if (wrongSelection) 0 else RussianExamScoring.points(number, typed, expected, format)
+            ExamAnswer(number, typed, expected, points, RussianExamScoring.maxPoints(number))
         } else {
             ExamAnswer(number, typed, expected, if (AnswerChecker.isCorrect(typed, expected, format)) 1 else 0, 1)
         }
@@ -262,29 +299,56 @@ internal class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app)
         val cur = _state.value
         val isCorrect = result.correct
         val expected = result.expected
-        val newCorrect = cur.correct + if (isCorrect) 1 else 0
-        _state.value = cur.copy(
+        val updated = cur.copy(
             verdict = if (isCorrect) MockVerdict.Correct(expected) else MockVerdict.Wrong(expected),
-            correct = newCorrect,
+            correct = cur.correct + if (isCorrect) 1 else 0,
             total = cur.total + 1,
             answers = cur.answers + result,
+            saving = false,
+            saveFailed = false,
         )
-        // attempt_log с source=mock_exam (для internal) или fipi_exam (для fipi).
-        if (cur.userAnswer.isBlank()) return
-        val source = if (fipiVariantId != null) "fipi_exam" else "mock_exam"
-        viewModelScope.launch {
-            attemptDao.insert(
-                AttemptLogEntity(
-                    problemId = current.problem.id,
-                    subject = cur.subject,
-                    typeNumber = current.typeNumber,
-                    subtypeId = current.problem.subtypeId,
-                    isCorrect = isCorrect,
-                    durationMs = 0L,
-                    timestamp = System.currentTimeMillis(),
-                    source = source,
-                ),
-            )
+        if (result.answer.isBlank()) {
+            _state.value = updated
+            return
+        }
+        val attempt = AttemptLogEntity(
+            problemId = current.problem.id,
+            subject = cur.subject,
+            typeNumber = current.typeNumber,
+            subtypeId = current.problem.subtypeId,
+            isCorrect = isCorrect,
+            durationMs = 0L,
+            timestamp = System.currentTimeMillis(),
+            source = when {
+                cur.mistakeQuiz -> "mistake_quiz"
+                fipiVariantId != null -> "fipi_exam"
+                else -> "mock_exam"
+            },
+        )
+        if (cur.mistakeQuiz) {
+            _state.value = cur.copy(saving = true, saveFailed = false)
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                withContext(NonCancellable) {
+                    try {
+                        userDb.withTransaction {
+                            attemptDao.insert(attempt)
+                            val errors = userDb.errorLogDao()
+                            if (isCorrect) errors.markAllResolvedFor(current.problem.id)
+                            else errors.insert(ErrorLogEntity(
+                                problemId = current.problem.id, userAnswer = result.answer,
+                                correctAnswer = expected, timestamp = attempt.timestamp,
+                            ))
+                        }
+                        _state.value = updated
+                    } catch (e: android.database.sqlite.SQLiteException) {
+                        android.util.Log.e("MistakeQuiz", "Failed to save answer", e)
+                        _state.value = cur.copy(saving = false, saveFailed = true)
+                    }
+                }
+            }
+        } else {
+            _state.value = updated
+            viewModelScope.launch { attemptDao.insert(attempt) }
         }
     }
 
@@ -298,6 +362,7 @@ internal class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app)
             _state.value = cur.copy(
                 currentIndex = nextIndex,
                 userAnswer = "",
+                selectedWord = null,
                 verdict = MockVerdict.None,
             )
         }
@@ -309,6 +374,7 @@ internal class MockExamRunnerViewModel(app: Application) : AndroidViewModel(app)
         val totalAttempted = cur.total
         val isRussian = cur.subject == "rus"
         _state.value = cur.copy(finished = true, durationMs = durationMs)
+        if (cur.mistakeQuiz) return
         viewModelScope.launch {
             // Phase 4 B1: для fipi используем variant.id как scheduledDate
             // чтобы группировать прошлые прохождения в FipiVariantsScreen.
@@ -346,8 +412,12 @@ internal fun MockExamRunnerScreen(
     onBack: () -> Unit,
     onFinish: () -> Unit,
     vm: MockExamRunnerViewModel = viewModel(),
+    practiceIds: List<Long>? = null,
+    practiceTitle: String? = null,
 ) {
-    LaunchedEffect(planIndex, subject, fipiVariantId) { vm.start(planIndex, subject, fipiVariantId) }
+    LaunchedEffect(planIndex, subject, fipiVariantId, practiceIds) {
+        vm.start(planIndex, subject, fipiVariantId, practiceIds, practiceTitle)
+    }
     val st by vm.state.collectAsState()
 
     if (st.finished) {
@@ -356,9 +426,10 @@ internal fun MockExamRunnerScreen(
     }
 
     Scaffold(
+        modifier = if (st.subject == "rus") Modifier.imePadding() else Modifier,
         topBar = {
             LargeTitleBar(
-                title = st.displayTitle,
+                title = if (st.mistakeQuiz) "Квиз по ошибкам" else st.displayTitle,
                 subtitle = if (st.problems.isNotEmpty()) "${st.currentIndex + 1} из ${st.problems.size}" else null,
                 onBack = onBack,
             )
@@ -391,7 +462,7 @@ private fun RunnerBody(st: MockExamRunnerUi, vm: MockExamRunnerViewModel) {
         }
     }
     Column(modifier = Modifier.fillMaxSize()) {
-        if (st.subject == "rus") {
+        if (st.subject == "rus" && !st.mistakeQuiz) {
             val elapsed = androidx.compose.runtime.produceState(0L, st.startElapsedMs) {
                 while (true) {
                     value = (android.os.SystemClock.elapsedRealtime() - st.startElapsedMs) / 1000
@@ -427,91 +498,115 @@ private fun RunnerBody(st: MockExamRunnerUi, vm: MockExamRunnerViewModel) {
             var active by androidx.compose.runtime.remember(mock.problem.id) {
                 androidx.compose.runtime.mutableStateOf<String?>(null)
             }
-            var word by androidx.compose.runtime.remember(mock.problem.id) {
-                androidx.compose.runtime.mutableStateOf<String?>(null)
-            }
             var matching by rememberSaveable(mock.problem.id) { androidx.compose.runtime.mutableStateOf("") }
-            val enabled = st.verdict == MockVerdict.None
+            val enabled = st.verdict == MockVerdict.None && !st.saving
+            val pinAnswer = st.subject == "rus" && mock.controls.numbers.isNotEmpty()
             val updateMatches: (String) -> Unit = {
                 matching = it
                 vm.setAnswer(it.takeUnless { '_' in it }.orEmpty())
             }
-            SmoothLazyColumn(
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                item("badge") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "${subjectLabel(st.subject)} · №${mock.typeNumber}",
-                            fontSize = 13.sp,
-                            color = LabelTertiary,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-                item("statement") {
-                    AppleCard {
-                        val task = mock.gaps
-                        when {
-                            task != null -> LetterTaskContent(task, letters, active, { active = it },
-                                { id, value ->
-                                    if (enabled) {
-                                        letters[id] = value.lowercase().filter { it in 'а'..'я' || it in "ё∅" }.take(3)
-                                    }
-                                }, showAnswers = false, onToggleAnswers = null,
-                                selectedRows = st.userAnswer,
-                                rowSelectionEnabled = enabled,
-                                onToggleRow = { vm.setAnswer(toggleAnswerNumber(st.userAnswer, mock.controls.numbers, it)) },
+            Column(Modifier.fillMaxSize()) {
+                SmoothLazyColumn(
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
+                    item("badge") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "${subjectLabel(st.subject)} · №${mock.typeNumber}",
+                                fontSize = 13.sp,
+                                color = LabelTertiary,
+                                fontWeight = FontWeight.Medium,
                             )
-                            st.subject == "rus" -> RussianProblemStatement(
-                                mock.problem.statementHtml, mock.typeNumber, mock.controls, st.userAnswer,
-                                vm::setAnswer, enabled, word, { word = it }, matching, updateMatches, 17,
-                            )
-                            else -> HtmlRenderer(html = mock.problem.statementHtml, baseFontSizeSp = 17)
                         }
                     }
-                }
-                item("input") {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (st.subject == "rus") {
-                            RussianAnswerControls(mock.controls, st.userAnswer, vm::setAnswer, enabled,
-                                word, { word = it }, matching, updateMatches)
-                        }
-                        IosTextField(
-                            value = st.userAnswer,
-                            onValueChange = { typed ->
-                                if (mock.controls.matching.isNotEmpty() && enabled) {
-                                    matching = typed.filter { it in mock.controls.numbers }.take(mock.controls.matching.size)
-                                }
-                                vm.setAnswer(typed)
-                            },
-                            placeholder = "Твой ответ",
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        )
-                        when (val v = st.verdict) {
-                            is MockVerdict.None -> {
-                                PrimaryButton(
-                                    text = if (st.subject == "rus" && st.userAnswer.isBlank()) "Пропустить" else "Ответить",
-                                    onClick = { vm.check() },
-                                    enabled = st.subject == "rus" || st.userAnswer.isNotBlank(),
+                    item("statement") {
+                        AppleCard {
+                            val task = mock.gaps
+                            when {
+                                task != null -> LetterTaskContent(task, letters, active, { active = it },
+                                    { id, value ->
+                                        if (enabled) {
+                                            letters[id] = value.lowercase().filter { it in 'а'..'я' || it in "ё∅" }.take(3)
+                                        }
+                                    }, showAnswers = false, onToggleAnswers = null,
+                                    selectedRows = st.userAnswer,
+                                    rowSelectionEnabled = enabled,
+                                    onToggleRow = { vm.setAnswer(toggleAnswerNumber(st.userAnswer, mock.controls.numbers, it)) },
                                 )
-                            }
-                            is MockVerdict.Correct -> {
-                                if (st.subject == "rus") Text("Ответ сохранён", color = Label)
-                                else VerdictBanner(correct = true, expected = v.expected)
-                                PrimaryButton(text = "Далее →", onClick = vm::next)
-                            }
-                            is MockVerdict.Wrong -> {
-                                if (st.subject == "rus") Text("Ответ сохранён", color = Label)
-                                else VerdictBanner(correct = false, expected = v.expected)
-                                PrimaryButton(text = "Далее →", onClick = vm::next)
+                                st.subject == "rus" -> RussianProblemStatement(
+                                    mock.problem.statementHtml, mock.typeNumber, mock.controls, st.userAnswer,
+                                    vm::setAnswer, enabled, st.selectedWord, vm::selectWord, matching, updateMatches, 17,
+                                )
+                                else -> HtmlRenderer(html = mock.problem.statementHtml, baseFontSizeSp = 17)
                             }
                         }
                     }
+                    item("input") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (st.subject == "rus") {
+                                RussianAnswerControls(mock.controls, st.userAnswer, vm::setAnswer, enabled,
+                                    st.selectedWord, vm::selectWord, matching, updateMatches)
+                            }
+                            IosTextField(
+                                value = st.userAnswer,
+                                onValueChange = { typed ->
+                                    if (mock.controls.matching.isNotEmpty() && enabled) {
+                                        matching = typed.filter { it in mock.controls.numbers }.take(mock.controls.matching.size)
+                                    }
+                                    vm.setAnswer(typed)
+                                },
+                                placeholder = "Твой ответ",
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            )
+                            if (!pinAnswer) RunnerAnswerAction(st, vm)
+                        }
+                    }
+                }
+                if (pinAnswer) {
+                    PinnedAnswerBar(mock.controls, st.userAnswer, matching) { RunnerAnswerAction(st, vm) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RunnerAnswerAction(st: MockExamRunnerUi, vm: MockExamRunnerViewModel) {
+    if (st.saveFailed) Text("Не удалось сохранить ответ. Попробуй ещё раз.", color = SystemRed)
+    when (val verdict = st.verdict) {
+        MockVerdict.None -> PrimaryButton(
+            text = when {
+                st.subject == "rus" && st.userAnswer.isBlank() -> "Пропустить"
+                st.mistakeQuiz -> "Проверить"
+                else -> "Ответить"
+            },
+            onClick = vm::check,
+            enabled = !st.saving && (st.subject == "rus" || st.userAnswer.isNotBlank()),
+        )
+        else -> {
+            val correct = verdict is MockVerdict.Correct
+            val expected = when (verdict) {
+                is MockVerdict.Correct -> verdict.expected
+                is MockVerdict.Wrong -> verdict.expected
+                MockVerdict.None -> ""
+            }
+            if (st.mistakeQuiz) {
+                Text(
+                    if (correct) "Верно" else "Правильный ответ — $expected",
+                    color = if (correct) SystemGreen else SystemRed,
+                    fontSize = 14.sp,
+                )
+            } else if (st.subject == "rus") {
+                Text("Ответ сохранён", color = Label)
+            } else {
+                VerdictBanner(correct, expected)
+            }
+            PrimaryButton(
+                text = if (st.mistakeQuiz && st.currentIndex == st.problems.lastIndex) "Посмотреть итог" else "Далее →",
+                onClick = vm::next,
+            )
         }
     }
 }
@@ -568,7 +663,7 @@ private fun FinishedScreen(
     val acc = if (st.total > 0) st.correct.toFloat() / st.total else 0f
     val isRussian = st.subject == "rus"
     val score = if (isRussian) st.partOneScore else st.mathScore
-    val progress = if (isRussian && st.partOneMax > 0) score.toFloat() / st.partOneMax else acc
+    val progress = if (isRussian && !st.mistakeQuiz && st.partOneMax > 0) score.toFloat() / st.partOneMax else acc
 
     Scaffold(containerColor = Bg) { inner ->
         Box(
@@ -584,7 +679,7 @@ private fun FinishedScreen(
                 Text("✓", fontSize = 64.sp, color = SystemGreen, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.size(12.dp))
                 Text(
-                    text = "${st.displayTitle} завершён",
+                    text = if (st.mistakeQuiz) "Квиз завершён" else "${st.displayTitle} завершён",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = Label,
@@ -595,14 +690,14 @@ private fun FinishedScreen(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(
-                                if (isRussian) "Первая часть" else subjectLabel(st.subject),
+                                if (st.mistakeQuiz) st.displayTitle else if (isRussian) "Первая часть" else subjectLabel(st.subject),
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = Label,
                                 modifier = Modifier.weight(1f),
                             )
-                            Text("$score", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = SystemGreen)
-                            Text(if (isRussian) " /${st.partOneMax} перв." else " /100 · прогноз", fontSize = 13.sp, color = LabelSecondary, modifier = Modifier.padding(bottom = 4.dp))
+                            Text(if (st.mistakeQuiz) "${st.correct}" else "$score", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = SystemGreen)
+                            Text(if (st.mistakeQuiz) " /${st.total}" else if (isRussian) " /${st.partOneMax} перв." else " /100 · прогноз", fontSize = 13.sp, color = LabelSecondary, modifier = Modifier.padding(bottom = 4.dp))
                         }
                         Spacer(Modifier.height(6.dp))
                         AppleProgressBar(progress = progress)
@@ -617,7 +712,7 @@ private fun FinishedScreen(
                 }
                 Spacer(Modifier.size(24.dp))
                 if (st.subject == "rus") {
-                    Text("Сочинение оценивается отдельно", color = LabelSecondary)
+                    if (!st.mistakeQuiz) Text("Сочинение оценивается отдельно", color = LabelSecondary)
                     st.answers.filter { !it.correct && it.maxPoints > 0 }.forEach { item ->
                         Text("№${item.number} · ${item.points}/${item.maxPoints} · ${item.answer.ifBlank { "Пропущено" }} → ${item.expected}",
                             color = Label, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
@@ -625,7 +720,7 @@ private fun FinishedScreen(
                 }
                 PrimaryButton(text = "Готово", onClick = onClose)
                 Spacer(Modifier.size(10.dp))
-                SecondaryButton(
+                if (!st.mistakeQuiz) SecondaryButton(
                     text = "На главный",
                     onClick = onClose,
                     modifier = Modifier.fillMaxWidth(),
