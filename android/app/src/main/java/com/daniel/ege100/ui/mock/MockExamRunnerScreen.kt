@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +63,10 @@ import com.daniel.ege100.data.MockExamPlan
 import com.daniel.ege100.data.MockExamResultEntity
 import com.daniel.ege100.data.MockExamSchedule
 import com.daniel.ege100.data.RussianExamScoring
+import com.daniel.ege100.data.toggleAnswerNumber
+import com.daniel.ege100.ui.catalog.LetterTaskContent
+import com.daniel.ege100.ui.catalog.RussianAnswerControls
+import com.daniel.ege100.ui.catalog.RussianProblemStatement
 import com.daniel.ege100.data.ProblemEntity
 import com.daniel.ege100.data.UserDataDatabase
 import com.daniel.ege100.data.UserProfileStore
@@ -425,6 +430,12 @@ private fun RunnerBody(st: MockExamRunnerUi, vm: MockExamRunnerViewModel) {
             var word by androidx.compose.runtime.remember(mock.problem.id) {
                 androidx.compose.runtime.mutableStateOf<String?>(null)
             }
+            var matching by rememberSaveable(mock.problem.id) { androidx.compose.runtime.mutableStateOf("") }
+            val enabled = st.verdict == MockVerdict.None
+            val updateMatches: (String) -> Unit = {
+                matching = it
+                vm.setAnswer(it.takeUnless { '_' in it }.orEmpty())
+            }
             SmoothLazyColumn(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -443,24 +454,39 @@ private fun RunnerBody(st: MockExamRunnerUi, vm: MockExamRunnerViewModel) {
                 item("statement") {
                     AppleCard {
                         val task = mock.gaps
-                        if (task == null) HtmlRenderer(html = mock.problem.statementHtml, baseFontSizeSp = 17)
-                        else com.daniel.ege100.ui.catalog.LetterTaskContent(task, letters, active, { active = it },
-                            { id, value ->
-                                if (st.verdict == MockVerdict.None) {
-                                    letters[id] = value.lowercase().filter { it in 'а'..'я' || it in "ё∅" }.take(3)
-                                }
-                            }, showAnswers = false, onToggleAnswers = null)
+                        when {
+                            task != null -> LetterTaskContent(task, letters, active, { active = it },
+                                { id, value ->
+                                    if (enabled) {
+                                        letters[id] = value.lowercase().filter { it in 'а'..'я' || it in "ё∅" }.take(3)
+                                    }
+                                }, showAnswers = false, onToggleAnswers = null,
+                                selectedRows = st.userAnswer,
+                                rowSelectionEnabled = enabled,
+                                onToggleRow = { vm.setAnswer(toggleAnswerNumber(st.userAnswer, mock.controls.numbers, it)) },
+                            )
+                            st.subject == "rus" -> RussianProblemStatement(
+                                mock.problem.statementHtml, mock.typeNumber, mock.controls, st.userAnswer,
+                                vm::setAnswer, enabled, word, { word = it }, matching, updateMatches, 17,
+                            )
+                            else -> HtmlRenderer(html = mock.problem.statementHtml, baseFontSizeSp = 17)
+                        }
                     }
                 }
                 item("input") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (st.subject == "rus") {
-                            com.daniel.ege100.ui.catalog.RussianAnswerControls(mock.controls, st.userAnswer,
-                                vm::setAnswer, st.verdict == MockVerdict.None, word, { word = it })
+                            RussianAnswerControls(mock.controls, st.userAnswer, vm::setAnswer, enabled,
+                                word, { word = it }, matching, updateMatches)
                         }
                         IosTextField(
                             value = st.userAnswer,
-                            onValueChange = vm::setAnswer,
+                            onValueChange = { typed ->
+                                if (mock.controls.matching.isNotEmpty() && enabled) {
+                                    matching = typed.filter { it in mock.controls.numbers }.take(mock.controls.matching.size)
+                                }
+                                vm.setAnswer(typed)
+                            },
                             placeholder = "Твой ответ",
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         )

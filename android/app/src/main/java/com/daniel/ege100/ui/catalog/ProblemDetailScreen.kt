@@ -57,6 +57,7 @@ import com.daniel.ege100.data.ProblemDraftStore
 import com.daniel.ege100.data.LetterReview
 import com.daniel.ege100.data.review
 import com.daniel.ege100.data.isRussianNumberSet
+import com.daniel.ege100.data.toggleAnswerNumber
 import com.daniel.ege100.data.AnswerChecker
 import com.daniel.ege100.data.AttemptLogEntity
 import com.daniel.ege100.data.CatalogDao
@@ -651,11 +652,23 @@ private fun ProblemBody(
         item("statement_$keyForReset") {
             AppleCard {
                 val task = st.letterTask
-                if (task == null) HtmlRenderer(html = problem.statementHtml, baseFontSizeSp = 18)
-                else {
-                    var active by remember(problem.id) { mutableStateOf<String?>(null) }
-                    LetterTaskContent(task, st.letters, active, { active = it }, vm::putLetter,
-                        st.showCorrectLetters, vm::toggleLetters, st.letterReview)
+                val enabled = hasAnswer && !st.saving && st.checkResult != CheckResult.Correct
+                val type = st.type?.number
+                when {
+                    task != null -> {
+                        var active by remember(problem.id) { mutableStateOf<String?>(null) }
+                        LetterTaskContent(task, st.letters, active, { active = it }, vm::putLetter,
+                            st.showCorrectLetters, vm::toggleLetters, st.letterReview,
+                            selectedRows = st.userAnswer,
+                            rowSelectionEnabled = enabled,
+                            onToggleRow = { vm.setAnswer(toggleAnswerNumber(st.userAnswer, st.answerControls.numbers, it)) },
+                        )
+                    }
+                    st.subject?.slug == "rus" && type != null -> RussianProblemStatement(
+                        problem.statementHtml, type, st.answerControls, st.userAnswer, vm::setAnswer,
+                        enabled, st.selectedWord, vm::selectWord, st.matches, vm::setMatches, 18,
+                    )
+                    else -> HtmlRenderer(html = problem.statementHtml, baseFontSizeSp = 18)
                 }
             }
         }

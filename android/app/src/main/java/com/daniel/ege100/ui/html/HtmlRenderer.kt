@@ -10,13 +10,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
@@ -32,7 +36,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
@@ -48,6 +57,8 @@ import androidx.compose.foundation.text.appendInlineContent
 import com.caverock.androidsvg.SVG
 import com.daniel.ege100.ui.theme.Label
 import com.daniel.ege100.ui.theme.Separator
+import com.daniel.ege100.ui.theme.SystemBlue
+import com.daniel.ege100.ui.theme.SystemBlueTint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
@@ -541,11 +552,27 @@ private val parsedHtml = android.util.LruCache<String, List<ParsedBlock>>(32)
 
 // ----------------------- Главный публичный API -----------------------
 
+internal data class HtmlChoice(
+    val label: String,
+    val selected: Boolean,
+    val enabled: Boolean,
+    val select: () -> Unit,
+)
+
 @Composable
 fun HtmlRenderer(
     html: String,
     modifier: Modifier = Modifier,
     baseFontSizeSp: Int = 17,
+) = InteractiveHtmlRenderer(html, modifier, baseFontSizeSp)
+
+@Composable
+internal fun InteractiveHtmlRenderer(
+    html: String,
+    modifier: Modifier = Modifier,
+    baseFontSizeSp: Int = 17,
+    rowChoice: (String) -> HtmlChoice? = { null },
+    inlineChoices: (String) -> List<Pair<IntRange, HtmlChoice>> = { emptyList() },
 ) {
     if (html.isBlank()) return
 
@@ -576,6 +603,8 @@ fun HtmlRenderer(
                         flow = block.inlineFlow,
                         baseFontSizeSp = baseFontSizeSp,
                         inlineHeightSp = inlineHeightSp,
+                        rowChoice = rowChoice,
+                        inlineChoices = inlineChoices,
                     )
                 }
                 block.blockImages.forEach { img ->
@@ -599,6 +628,8 @@ private fun InlineFlow(
     flow: List<Seg>,
     baseFontSizeSp: Int,
     inlineHeightSp: Int,
+    rowChoice: (String) -> HtmlChoice?,
+    inlineChoices: (String) -> List<Pair<IntRange, HtmlChoice>>,
 ) {
     val context = LocalContext.current
     val inlineContent = mutableMapOf<String, InlineTextContent>()
@@ -649,14 +680,43 @@ private fun InlineFlow(
         }
     }
 
-    if (ann.text.isNotBlank() || inlineContent.isNotEmpty()) {
-        Text(
-            text = ann,
-            inlineContent = inlineContent,
-            fontSize = baseFontSizeSp.sp,
-            color = Label,
-            modifier = Modifier.fillMaxWidth(),
-        )
+    if (ann.text.isBlank() && inlineContent.isEmpty()) return
+    val choices = inlineChoices(ann.text)
+    val text = if (choices.isEmpty()) ann else buildAnnotatedString {
+        append(ann)
+        choices.forEach { (range, choice) ->
+            val emphasis = SpanStyle(
+                color = SystemBlue,
+                fontWeight = FontWeight.Bold,
+                background = if (choice.selected) SystemBlueTint else androidx.compose.ui.graphics.Color.Unspecified,
+            )
+            if (choice.enabled) {
+                val link = LinkAnnotation.Clickable(choice.label, TextLinkStyles(style = emphasis)) { choice.select() }
+                addLink(link, range.first, range.last + 1)
+            } else {
+                addStyle(emphasis, range.first, range.last + 1)
+            }
+        }
+    }
+    val row = rowChoice(ann.text)
+    if (row == null) {
+        Text(text, inlineContent = inlineContent, fontSize = baseFontSizeSp.sp, color = Label,
+            modifier = Modifier.fillMaxWidth())
+    } else {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (row.selected) SystemBlueTint else androidx.compose.ui.graphics.Color.Transparent)
+                .selectable(row.selected, enabled = row.enabled, role = Role.Checkbox, onClick = row.select)
+                .semantics { contentDescription = row.label }
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+        ) {
+            Checkbox(checked = row.selected, onCheckedChange = null, enabled = row.enabled)
+            Text(text, inlineContent = inlineContent, fontSize = baseFontSizeSp.sp, color = Label,
+                modifier = Modifier.weight(1f))
+        }
     }
 }
 

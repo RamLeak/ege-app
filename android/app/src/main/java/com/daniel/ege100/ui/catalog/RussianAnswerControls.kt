@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.sp
 import com.daniel.ege100.data.LetterGap
 import com.daniel.ege100.data.LetterTask
 import com.daniel.ege100.data.RussianAnswerFormat
+import com.daniel.ege100.data.assignMatch
+import com.daniel.ege100.data.toggleAnswerNumber
 import com.daniel.ege100.ui.html.HtmlRenderer
 import com.daniel.ege100.ui.theme.*
 
@@ -32,8 +34,7 @@ internal fun RussianAnswerControls(
     onMatches: ((String) -> Unit)? = null,
 ) {
     var selectedColumn by rememberSaveable { mutableIntStateOf(0) }
-    var localMatches by rememberSaveable { mutableStateOf("") }
-    val matches = (savedMatches ?: localMatches).padEnd(format.matching.size, '_')
+    val matches = savedMatches.orEmpty().padEnd(format.matching.size, '_')
     if (format.words.isNotEmpty()) {
         Text(if (format.removal) "Выбери лишнее слово" else "Выбери слово с ошибкой и впиши исправление", color = Label)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -63,16 +64,10 @@ internal fun RussianAnswerControls(
             val selected = if (isMatch) matches[selectedColumn] == number else number in answer
             FilterChip(selected, {
                 if (isMatch) {
-                    val next = matches.replaceRange(selectedColumn, selectedColumn + 1, number.toString())
-                    if (onMatches != null) onMatches(next)
-                    else {
-                        localMatches = next
-                        onAnswer(next.takeUnless { '_' in it }.orEmpty())
-                    }
+                    onMatches?.invoke(assignMatch(matches, format.matching.size, selectedColumn, number))
                     selectedColumn = (selectedColumn + 1).coerceAtMost(format.matching.lastIndex)
                 } else {
-                    val numbers = answer.filter { it in format.numbers }.toSet()
-                    onAnswer(format.numbers.filter { if (it == number) it !in numbers else it in numbers }.joinToString(""))
+                    onAnswer(toggleAnswerNumber(answer, format.numbers, number))
                 }
             }, { Text(number.toString()) }, enabled = enabled)
         }
@@ -90,13 +85,27 @@ internal fun LetterTaskContent(
     showAnswers: Boolean,
     onToggleAnswers: (() -> Unit)?,
     letterFeedback: com.daniel.ege100.data.LetterReview? = null,
+    selectedRows: String = "",
+    rowSelectionEnabled: Boolean = true,
+    onToggleRow: ((Char) -> Unit)? = null,
 ) {
     HtmlRenderer(task.intro, baseFontSizeSp = 17)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         task.rows.forEach { row ->
             var offset = 0
             FlowRow(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("${row.number})", color = Label, modifier = Modifier.padding(vertical = 12.dp))
+                val number = row.number.digitToChar()
+                if (onToggleRow == null) {
+                    Text("${row.number})", color = Label, modifier = Modifier.padding(vertical = 12.dp))
+                } else {
+                    FilterChip(
+                        selected = number in selectedRows,
+                        onClick = { onToggleRow(number) },
+                        enabled = rowSelectionEnabled,
+                        label = { Text("${row.number})") },
+                        modifier = Modifier.semantics { contentDescription = "Строка $number" },
+                    )
+                }
                 row.gaps.forEach { gap ->
                     val before = row.text.substring(offset, gap.start)
                     val afterEnd = row.text.indexOf(' ', gap.end).let { end ->

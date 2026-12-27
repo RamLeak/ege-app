@@ -42,6 +42,40 @@ class RussianAnswerFormatTest {
     }
 
     @Test
+    fun numberedRowsAndInlinePositionsCanBeSelectedFromTheStatement() {
+        val options = "<p>Укажите варианты.</p><p>1) Первый.</p><p>2) Второй.</p><p>3) Третий.</p>"
+        for (type in listOf(13, 14, 16)) {
+            val buttons = russianAnswerFormat(type, options).numbers
+            assertEquals(listOf('1', '2', '3'), buttons)
+            assertEquals("12", toggleAnswerNumber("2", buttons, '1'))
+            assertEquals("1", toggleAnswerNumber("12", buttons, '2'))
+        }
+        val text = "<p>Укажите позиции.</p><p>сло(1)во и<sup>2)</sup> конец(З).</p>"
+        assertEquals(listOf('1', '2', '3'), russianAnswerFormat(19, text).numbers)
+        val sentences = "<p>1)\u202fПервое. (2) Второе. (З) Третье. 4)Четвёртое.</p>"
+        assertEquals(listOf('1', '2', '3', '4'), russianAnswerFormat(21, sentences).numbers)
+    }
+
+    @Test
+    fun lexicalTasksDistinguishReplacingAndRemovingAWord() {
+        val example = "<p>Мы завоевали рекорд.</p>"
+        val replacement = russianAnswerFormat(6, "<p>Заменив неверное слово.</p>$example")
+        val removal = russianAnswerFormat(6, "<p>Исключив лишнее слово.</p>$example")
+        assertFalse(replacement.removal)
+        assertTrue(removal.removal)
+        assertTrue("завоевали" in replacement.words)
+        assertEquals(replacement.words, removal.words)
+    }
+
+    @Test
+    fun reassigningAMatchMovesTheNumberToTheSelectedRow() {
+        assertEquals('В', matchingRowLabel("B) Ошибка"))
+        assertEquals('Б', matchingRowLabel("Б) Ошибка"))
+        assertEquals("_53__", assignMatch("5_3__", 5, 1, '5'))
+        assertEquals("__3__", assignMatch("_53__", 5, 1, '_'))
+    }
+
+    @Test
     fun russianFirstPartUsesOfficialMatchingPoints() {
         assertEquals(28, (1..26).sumOf(RussianExamScoring::maxPoints))
         assertEquals(0, RussianExamScoring.maxPoints(27))

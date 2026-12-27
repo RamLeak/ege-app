@@ -10,40 +10,85 @@ internal data class RussianAnswerFormat(
     val removal: Boolean = false,
 )
 
-private val numberedParagraph = Regex("^([1-9])\\s*[.)]\\s*")
-private val inlineNumber = Regex("\\(([1-9])\\)")
+private val numberedParagraph = Regex("^\\s*\\(?([1-9З])\\s*[.)]\\s*")
+internal val numberedSentence =
+    Regex("(?<![\\p{L}\\d])(?:\\(([1-9З])\\)|([1-9З])[.)](?:[\\s\\u00a0\\u202f]+|(?=\\p{Lu})))")
+internal val positionMarker = Regex("(?<!\\d)\\(?([1-9З])[\\s\\u00a0\\u202f]*\\)")
+private val matchingLabel = Regex("^\\s*([АБВГДAB])\\s*[.)]")
+internal val rowChoiceTypes = setOf(2, 3, 4, 9, 10, 11, 12, 13, 14, 16, 21, 23, 24)
+internal val positionChoiceTypes = setOf(15, 17, 18, 19, 20)
 private val capitalWord = Regex("[А-ЯЁ]{2,}(?:-[А-ЯЁ]+)*")
-private val matchingLabel = Regex("^([АБВГДA])\\s*[.)]")
+private val sentenceWord = Regex("[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*")
+private val interactiveTypes = rowChoiceTypes + positionChoiceTypes + setOf(5, 6, 7, 8, 22)
 
-private val interactiveTypes = setOf(2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24)
+private fun Char.numberLabel(): Char = if (this == 'З') '3' else this
+
+internal fun MatchResult.positionNumber(): Char = groupValues[1].single().numberLabel()
+
+internal fun MatchResult.sentenceNumber(): Char =
+    groupValues[1].ifEmpty { groupValues[2] }.single().numberLabel()
+
+internal fun rowNumber(text: String): Char? =
+    numberedParagraph.find(text)?.groupValues?.get(1)?.single()?.numberLabel()
+
+internal fun matchingRowLabel(text: String): Char? =
+    matchingLabel.find(text)?.groupValues?.get(1)?.single()?.let {
+        when (it) {
+            'A' -> 'А'
+            'B' -> 'В'
+            else -> it
+        }
+    }
 
 internal fun russianAnswerFormat(type: Int, html: String): RussianAnswerFormat {
     if (type !in interactiveTypes) return RussianAnswerFormat()
     val document = Jsoup.parseBodyFragment(html)
-    val paragraphs = document.select("p").map { it.text().trim() }.filter { it.isNotBlank() }
-    val numbered = paragraphs.mapNotNull { numberedParagraph.find(it)?.groupValues?.get(1)?.single() }
+    val paragraphs = document.select("p, li").map { it.text().trim() }.filter { it.isNotBlank() }
     return when (type) {
         5, 7 -> RussianAnswerFormat(words = paragraphs.drop(1)
             .flatMap { capitalWord.findAll(it).map { match -> match.value }.toList() }
             .distinct().takeIf { it.size >= 2 }.orEmpty())
+        6 -> {
+            val instruction = paragraphs.firstOrNull().orEmpty().lowercase()
+            val active = "слово" in instruction && ("исключив" in instruction || "заменив" in instruction)
+            val sentence = paragraphs.drop(1).singleOrNull().orEmpty()
+            val words = if (active) sentenceWord.findAll(sentence.lowercase()).map { it.value }.distinct().toList()
+                else emptyList()
+            RussianAnswerFormat(words = words, removal = "исключив" in instruction)
+        }
         8, 22 -> {
             val groups = document.select(".col_content")
-            val left = groups.getOrNull(0)?.select("p")?.mapNotNull {
-                matchingLabel.find(it.text().trim())?.groupValues?.get(1)?.single()?.let { c -> if (c == 'A') 'А' else c }
-            }.orEmpty()
-            val right = groups.getOrNull(1)?.select("p")?.mapNotNull {
-                numberedParagraph.find(it.text().trim())?.groupValues?.get(1)?.single()
-            }.orEmpty()
+            val left = groups.getOrNull(0)?.select("p")?.mapNotNull { matchingRowLabel(it.text()) }.orEmpty()
+            val right = groups.getOrNull(1)?.select("p")?.mapNotNull { rowNumber(it.text()) }.orEmpty()
             if (left == "АБВГД".toList() && right.size >= 5 && right == right.distinct()) {
                 RussianAnswerFormat(numbers = right, matching = left)
             } else RussianAnswerFormat()
         }
-        2, 3, 4, 9, 10, 11, 12, 13, 14, 16, 23, 24 ->
-            RussianAnswerFormat(numbers = numbered.takeIf { it.size >= 3 && it == it.distinct() }.orEmpty())
-        15, 17, 18, 19, 20, 21 -> RussianAnswerFormat(numbers = inlineNumber.findAll(document.text())
-            .map { it.groupValues[1].single() }.distinct().toList().takeIf { it.size >= 2 }.orEmpty())
+        in rowChoiceTypes -> {
+            val rows = if (type == 21) {
+                paragraphs.flatMap { numberedSentence.findAll(it).map(MatchResult::sentenceNumber).toList() }
+            } else paragraphs.mapNotNull(::rowNumber)
+            RussianAnswerFormat(numbers = rows.distinct().sorted().takeIf { it.size >= 2 }.orEmpty())
+        }
+        in positionChoiceTypes -> RussianAnswerFormat(numbers = positionMarker.findAll(document.text())
+            .map(MatchResult::positionNumber).distinct().sorted().toList())
         else -> RussianAnswerFormat()
     }
+}
+
+internal fun toggleAnswerNumber(answer: String, options: List<Char>, number: Char): String {
+    val selected = answer.filter { it in options }.toSet().toMutableSet()
+    if (!selected.add(number)) selected.remove(number)
+    return options.filter { it in selected }.joinToString("")
+}
+
+internal fun assignMatch(matches: String, count: Int, index: Int, number: Char): String {
+    val slots = matches.padEnd(count, '_').toCharArray()
+    for (slot in 0 until count) {
+        if (slots[slot] == number) slots[slot] = '_'
+    }
+    slots[index] = number
+    return slots.concatToString()
 }
 
 internal suspend fun answerControls(
@@ -66,9 +111,8 @@ internal suspend fun answerControls(
                 it.problem_id == problem.id && AnswerChecker.isCorrect(it.extra_word, problem.answer, problem.answerFormat)
             }
             if (item != null) {
-                val words = Regex("[А-Яа-яЁё]+(?:-[А-Яа-яЁё]+)*")
-                    .findAll(item.sentence.lowercase()).map { it.value }.distinct().toList()
-                return RussianAnswerFormat(words = words, removal = true)
+                val words = sentenceWord.findAll(item.sentence.lowercase()).map { it.value }.distinct().toList()
+                return format.copy(words = words, removal = true)
             }
         }
         7 -> {
